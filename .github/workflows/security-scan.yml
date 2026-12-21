@@ -1,0 +1,65 @@
+name: Security & Supply-Chain Scan
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "0 3 * * 1" # Weekly Monday 03:00 UTC vulnerability check
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  test-and-sbom:
+    name: Java 25 Tests & CycloneDX SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 25 LTS
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Run full security test suite
+        run: mvn -B test
+
+      - name: Generate CycloneDX Software Bill of Materials (SBOM)
+        run: mvn -B org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyclonedx-sbom
+          path: target/bom.json
+
+  trivy-scan:
+    name: Trivy Filesystem & Container Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy filesystem & IaC misconfiguration scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: "."
+          scanners: "vuln,misconfig,secret"
+          severity: "HIGH,CRITICAL"
+          exit-code: "1"
+
+      - name: Build container image
+        run: docker build -t vault-api:ci .
+
+      - name: Trivy container image scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "vault-api:ci"
+          severity: "HIGH,CRITICAL"
+          ignore-unfixed: true
+          exit-code: "1"
