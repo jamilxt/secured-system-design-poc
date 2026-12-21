@@ -19,7 +19,8 @@ public class VaultNote {
 
     private String title;
 
-    @Column(length = 8000)
+    // 2000 chars * 3 UTF-8 bytes + 16-byte GCM tag = 6016 bytes -> 8024 Base64 chars
+    @Column(length = 8192)
     private String secretContent;
 
     @Column(length = 4000)
