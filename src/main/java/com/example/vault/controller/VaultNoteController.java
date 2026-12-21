@@ -8,22 +8,21 @@ import com.example.vault.repository.VaultNoteRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 /**
- * API-layer hardened controller (Commit 3):
- *  - SQL Injection fixed via parameterized Spring Data JPA query
- *  - Mass Assignment fixed via dedicated CreateNoteRequest / NoteResponse DTOs
- *  - Strict Bean Validation enforced on inputs
- *  - Safe RFC 7807 error responses (no internal DB/stack leakage)
- *
- * NOTE: Authentication & BOLA/IDOR ownership enforcement are added in Commit 4.
+ * Fully authenticated & ownership-enforced controller (Commit 4).
+ * Prevents OWASP API1 (Broken Object Level Authorization / IDOR):
+ * Every read, search, create, and delete is strictly scoped to jwt.getSubject().
  */
 @RestController
-@RequestMapping("/api/notes")
+@RequestMapping("/api")
 @Validated
 public class VaultNoteController {
 
@@ -33,41 +32,47 @@ public class VaultNoteController {
         this.repository = repository;
     }
 
-    @GetMapping
-    public List<NoteResponse> listAll() {
-        return repository.findAll().stream()
+    @GetMapping("/notes")
+    public List<NoteResponse> listMyNotes(@AuthenticationPrincipal Jwt jwt) {
+        return repository.findByOwner(jwt.getSubject()).stream()
                 .map(NoteResponse::from)
                 .toList();
     }
 
-    @GetMapping("/{id}")
-    public NoteResponse getById(@PathVariable Long id) {
-        VaultNote note = repository.findById(id)
+    @GetMapping("/notes/{id}")
+    public NoteResponse getMyNote(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        // Returning 404 (instead of 403) for another user's ID avoids leaking whether the ID exists
+        VaultNote note = repository.findByIdAndOwner(id, jwt.getSubject())
                 .orElseThrow(() -> new ResourceNotFoundException("Note not found"));
         return NoteResponse.from(note);
     }
 
-    @PostMapping
+    @PostMapping("/notes")
     @ResponseStatus(HttpStatus.CREATED)
-    public NoteResponse create(@Valid @RequestBody CreateNoteRequest request) {
-        // Owner will be derived from the authenticated principal in Commit 4;
-        // adminOnly is ALWAYS false for regular creation (no mass assignment).
-        VaultNote saved = repository.save(new VaultNote("anonymous", request.title(), request.secretContent(), false));
+    public NoteResponse create(@Valid @RequestBody CreateNoteRequest request, @AuthenticationPrincipal Jwt jwt) {
+        VaultNote saved = repository.save(new VaultNote(jwt.getSubject(), request.title(), request.secretContent(), false));
         return NoteResponse.from(saved);
     }
 
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/notes/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
-        if (!repository.existsById(id)) {
-            throw new ResourceNotFoundException("Note not found");
-        }
-        repository.deleteById(id);
+    public void delete(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        VaultNote note = repository.findByIdAndOwner(id, jwt.getSubject())
+                .orElseThrow(() -> new ResourceNotFoundException("Note not found"));
+        repository.delete(note);
     }
 
-    @GetMapping("/search")
-    public List<NoteResponse> search(@RequestParam @Size(max = 100) String q) {
-        return repository.findByTitleContainingIgnoreCase(q).stream()
+    @GetMapping("/notes/search")
+    public List<NoteResponse> search(@RequestParam @Size(max = 100) String q, @AuthenticationPrincipal Jwt jwt) {
+        return repository.findByOwnerAndTitleContainingIgnoreCase(jwt.getSubject(), q).stream()
+                .map(NoteResponse::from)
+                .toList();
+    }
+
+    @GetMapping("/admin/notes")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<NoteResponse> adminAuditAllNotes() {
+        return repository.findAll().stream()
                 .map(NoteResponse::from)
                 .toList();
     }
