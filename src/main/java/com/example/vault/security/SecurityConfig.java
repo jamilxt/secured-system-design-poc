@@ -73,7 +73,7 @@ public class SecurityConfig {
         // Explicit origin allowlist - never "*" with credentials
         config.setAllowedOrigins(List.of("https://localhost"));
         config.setAllowedMethods(List.of("GET", "POST", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Step-Up-Code"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Step-Up-Code", "Idempotency-Key"));
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);
 

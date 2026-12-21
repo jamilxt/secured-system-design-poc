@@ -7,6 +7,7 @@ import com.example.vault.exception.StepUpRequiredException;
 import com.example.vault.model.VaultNote;
 import com.example.vault.pqc.PqcCryptoService;
 import com.example.vault.repository.VaultNoteRepository;
+import com.example.vault.security.IdempotencyService;
 import com.example.vault.security.TotpService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -44,15 +45,18 @@ public class VaultNoteController {
     private final VaultNoteRepository repository;
     private final PqcCryptoService pqc;
     private final TotpService totpService;
+    private final IdempotencyService idempotencyService;
 
     public VaultNoteController(
             VaultNoteRepository repository,
             PqcCryptoService pqc,
-            TotpService totpService
+            TotpService totpService,
+            IdempotencyService idempotencyService
     ) {
         this.repository = repository;
         this.pqc = pqc;
         this.totpService = totpService;
+        this.idempotencyService = idempotencyService;
     }
 
     @GetMapping("/notes")
@@ -76,11 +80,35 @@ public class VaultNoteController {
     }
 
     @PostMapping("/notes")
-    @ResponseStatus(HttpStatus.CREATED)
-    public NoteResponse create(@Valid @RequestBody CreateNoteRequest request, @AuthenticationPrincipal Jwt jwt) {
+    public ResponseEntity<NoteResponse> create(
+            @Valid @RequestBody CreateNoteRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        if (idempotencyKey == null) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(persistEncryptedNote(request, jwt.getSubject()));
+        }
+
+        String canonicalPayload = request.title() + "\0" + request.secretContent();
+        IdempotencyService.ExecutionResult<NoteResponse> result = idempotencyService.execute(
+                jwt.getSubject(),
+                idempotencyKey,
+                canonicalPayload,
+                () -> persistEncryptedNote(request, jwt.getSubject())
+        );
+
+        ResponseEntity.BodyBuilder builder = ResponseEntity.status(HttpStatus.CREATED)
+                .header("Idempotency-Key", idempotencyKey);
+        if (result.replayed()) {
+            builder.header("Idempotency-Replayed", "true");
+        }
+        return builder.body(result.body());
+    }
+
+    private NoteResponse persistEncryptedNote(CreateNoteRequest request, String owner) {
         PqcCryptoService.EncryptedEnvelope env = pqc.encrypt(request.secretContent());
         VaultNote note = new VaultNote(
-                jwt.getSubject(),
+                owner,
                 request.title(),
                 env.ciphertext(),
                 env.kemCiphertext(),
