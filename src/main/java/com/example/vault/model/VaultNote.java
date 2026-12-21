@@ -2,6 +2,7 @@ package com.example.vault.model;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 /**
  * Secrets are stored encrypted at rest using ML-KEM-768 + AES-256-GCM
@@ -34,7 +35,7 @@ public class VaultNote {
 
     private boolean adminOnly;
 
-    private Instant createdAt = Instant.now();
+    private Instant createdAt;
 
     public VaultNote() {
     }
@@ -55,11 +56,17 @@ public class VaultNote {
         this.iv = iv;
         this.pqcSignature = pqcSignature;
         this.adminOnly = adminOnly;
-        this.createdAt = Instant.now();
+        // Database timestamps keep microseconds; truncate so the signed value survives a round trip
+        this.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
+    /**
+     * Canonical form of every persisted column except the signature itself.
+     * Add new columns here, otherwise they can be changed in the database without detection.
+     */
     public String integrityPayload() {
-        return owner + "|" + title + "|" + kemCiphertext + "|" + iv + "|" + secretContent;
+        return id + "|" + owner + "|" + title + "|" + adminOnly + "|" + createdAt
+                + "|" + kemCiphertext + "|" + iv + "|" + secretContent;
     }
 
     public Long getId() {

@@ -6,6 +6,7 @@ import com.example.vault.exception.ResourceNotFoundException;
 import com.example.vault.model.VaultNote;
 import com.example.vault.pqc.PqcCryptoService;
 import com.example.vault.repository.VaultNoteRepository;
+import com.example.vault.service.VaultNoteService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
@@ -27,10 +28,12 @@ public class VaultNoteController {
 
     private final VaultNoteRepository repository;
     private final PqcCryptoService pqc;
+    private final VaultNoteService notes;
 
-    public VaultNoteController(VaultNoteRepository repository, PqcCryptoService pqc) {
+    public VaultNoteController(VaultNoteRepository repository, PqcCryptoService pqc, VaultNoteService notes) {
         this.repository = repository;
         this.pqc = pqc;
+        this.notes = notes;
     }
 
     @GetMapping("/notes")
@@ -50,18 +53,7 @@ public class VaultNoteController {
     @PostMapping("/notes")
     @ResponseStatus(HttpStatus.CREATED)
     public NoteResponse create(@Valid @RequestBody CreateNoteRequest request, @AuthenticationPrincipal Jwt jwt) {
-        PqcCryptoService.EncryptedEnvelope env = pqc.encrypt(request.secretContent());
-        VaultNote note = new VaultNote(
-                jwt.getSubject(),
-                request.title(),
-                env.ciphertext(),
-                env.kemCiphertext(),
-                env.iv(),
-                null,
-                false
-        );
-        note.setPqcSignature(pqc.sign(note.integrityPayload()));
-        VaultNote saved = repository.save(note);
+        VaultNote saved = notes.create(jwt.getSubject(), request.title(), request.secretContent(), false);
         return NoteResponse.from(saved, request.secretContent());
     }
 
