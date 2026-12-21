@@ -1,0 +1,30 @@
+# INTENTIONALLY INSECURE CONFIGURATION (Commit 1 Baseline)
+server:
+  address: 0.0.0.0
+  port: 8080
+  error:
+    include-stacktrace: always
+    include-message: always
+    include-binding-errors: always
+
+spring:
+  application:
+    name: secured-system-design-poc
+  datasource:
+    url: jdbc:h2:mem:vaultdb;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+# VULNERABLE: Exposes all actuator endpoints publicly with full details
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
