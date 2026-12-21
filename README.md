@@ -31,6 +31,12 @@ Inspect any stage with `git show <commit>` or `git checkout <commit>`:
 | **5** | `security(pqc): add Java 25 native ML-KEM-768, ML-DSA-65, and hybrid PQC TLS 1.3` | Post-Quantum Cryptography Layer | "Harvest Now, Decrypt Later" (HNDL) quantum decryption, quantum signature forgery, silent DB tampering |
 | **6** | `docs: add architecture guide and attack-vs-defense security walkthrough` | Documentation | Complete reasoning, exploit payloads, and verification guide |
 | **7** | `feat(ui): add interactive Security Lab & Post-Quantum X-Ray dashboard` | Interactive Visualization | Live defense-in-depth pipeline, 1-click Red Team attack simulator, and ML-KEM/ML-DSA X-Ray inspector |
+| **8** | `security(auth): add JWT revocation, logout, and refresh token rotation with reuse detection` | Token Lifecycle Layer | Stolen JWT persistence after logout, refresh token replay & theft (RFC 9700) |
+| **9** | `security(auth): add per-user login rate limiting, account lockout, and RFC 6238 TOTP step-up MFA` | Brute-Force & MFA Layer | Distributed IP-rotating credential stuffing, unauthorized bulk secret export |
+| **10** | `security(api): enforce bounded pagination and resource consumption caps (OWASP API4)` | Resource Protection Layer | Unbounded `GET` CPU/memory exhaustion during PQC decryption & verification |
+| **11** | `security(api): add Idempotency-Key replay protection on write endpoints` | Write Safety Layer | Duplicate side effects from network retries or replayed `POST` requests |
+| **12** | `security(ssrf): add hardened outbound URL validator and webhook registration (OWASP API7)` | Outbound Egress Layer | SSRF to cloud metadata (`169.254.169.254`), RFC 1918/IPv6 ULA networks, DNS rebinding |
+| **13** | `security(ops): add PII/secret log scrubbing, CRLF neutralization, and supply-chain CI scanning` | Observability & Supply Chain | Secret/JWT leakage in logs, CRLF log injection (CWE-117), unpatched CVEs (Trivy + SBOM + Dependabot) |
 
 For the full **why we did each control + how each vulnerability is attacked**, see [`SECURITY_JOURNEY.md`](./SECURITY_JOURNEY.md).
 
@@ -79,6 +85,25 @@ curl -sk https://localhost/api/notes -H "Authorization: Bearer $TOKEN"
 
 # 5. Inspect PQC public keys (ML-KEM-768 & ML-DSA-65)
 curl -sk https://localhost/api/pqc/public-keys -H "Authorization: Bearer $TOKEN"
+
+# 6. Paginated list (bounded to max 50 items per page; size=51 returns 400)
+curl -sk "https://localhost/api/notes?page=0&size=10" -H "Authorization: Bearer $TOKEN" -i
+
+# 7. Idempotent write (safe to retry with the same Idempotency-Key; different payload -> 409)
+curl -sk -X POST https://localhost/api/notes \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: create-note-001" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Idempotent Note","secretContent":"only-created-once"}'
+
+# 8. SSRF-hardened webhook validation (169.254.169.254 / 127.0.0.1 / http:// -> 400 Blocked)
+curl -sk -X POST https://localhost/api/webhooks/validate \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"targetUrl":"http://169.254.169.254/latest/meta-data/","eventType":"note.created"}'
+
+# 9. Logout (immediately revokes JWT jti and refresh-token family -> subsequent calls return 401)
+curl -sk -X POST https://localhost/api/auth/logout -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Demo Credentials (POC Only)

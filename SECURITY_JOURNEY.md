@@ -81,6 +81,69 @@ This document explains **how each vulnerability in Commit 1 could be exploited**
 
 ---
 
+## Stage 5 → Stage 6: Token Lifecycle, Revocation & Refresh Rotation
+
+### 12. Stolen Stateless JWTs & Refresh Token Replay (OWASP API2 / RFC 9700)
+* **How it's attacked:** Because stateless JWTs are self-contained, logging out on the client does not stop an attacker who stole the token from calling the API until `exp` passes. Worse, if a long-lived refresh token is stolen, the attacker can silently mint fresh access tokens for days or weeks.
+* **Why our fix works:**
+  * **Immediate Logout Revocation (`TokenRevocationService` + `RevokedJwtValidator`):** Every access token carries a unique `jti` claim. Calling `POST /api/auth/logout` records the `jti` in an expiring blocklist checked inside `JwtDecoder`, immediately returning `401` on any subsequent use.
+  * **Hashed Opaque Refresh Tokens & Rotation (`RefreshTokenService`):** Refresh tokens use 256-bit CSPRNG entropy and only their **SHA-256 hash** is stored at rest. Each `POST /api/auth/refresh` consumes the old token and issues a new one in the same token family (`fam`).
+  * **Reuse Detection:** If an already-rotated refresh token is ever replayed, the service treats the session as compromised and **revokes the entire token family**, kicking out both the attacker and forcing safe re-login.
+
+---
+
+## Stage 6 → Stage 7: Per-User Brute-Force Defense & Step-Up MFA
+
+### 13. Distributed Credential Stuffing & Sensitive Action Hijacking (OWASP API2)
+* **How it's attacked:** Nginx's `limit_req_zone $binary_remote_addr` stops a single-IP brute-force script, but modern botnets and AI-assisted attacks rotate across thousands of residential IPs while hammering one victim's username. Even if a session JWT is compromised via XSS or a shared workstation, an attacker shouldn't be able to bulk-export every decrypted secret without proving live possession of a second factor.
+* **Why our fix works:**
+  * **Application-Level Per-User Lockout (`LoginAttemptService`):** Tracks failed logins in a sliding 5-minute window per normalized username and applies **progressive lockout** (15 min → 30 min → 60 min → 2 h), returning `429 Too Many Requests` with a `Retry-After` header. Non-existent usernames are tracked identically to prevent username enumeration.
+  * **RFC 6238 TOTP Step-Up MFA (`TotpService`):** High-risk bulk secret export (`POST /api/notes/export`) requires a fresh 6-digit HMAC-SHA1 TOTP code in `X-Step-Up-Code`. Constant-time comparison prevents timing leaks, and tracking the last consumed 30-second time step prevents **TOTP replay** within the same window.
+
+---
+
+## Stage 7 → Stage 8: Bounded Pagination & Resource Consumption Caps
+
+### 14. Unrestricted Resource Consumption / CPU Exhaustion (OWASP API4)
+* **How it's attacked:** Even when request body size is capped (`1m`), an unbounded `GET /api/notes` or `GET /api/admin/notes?size=100000` forces the server to load every row into memory—and in this vault, every single row executes **ML-KEM-768 decapsulation + AES-256-GCM decryption + ML-DSA-65 verification**. A few concurrent requests can saturate CPU and OOM the JVM.
+* **Why our fix works:** All list and search endpoints (`/api/notes`, `/api/notes/search`, `/api/admin/notes`) enforce validated `@Min(0) page` and `@Min(1) @Max(50) size` (default `20`) backed by Spring Data JPA `Pageable`, returning `X-Page`, `X-Page-Size`, `X-Total-Count`, and `X-Total-Pages` headers and rejecting oversized requests fast with `400 Bad Request` before touching the database or PQC crypto.
+
+---
+
+## Stage 8 → Stage 9: Idempotency Keys & Replay Protection
+
+### 15. Duplicate Writes & Retried/Replayed Mutations
+* **How it's attacked:** Mobile networks drop responses, proxies retry `POST` requests, or attackers replay a captured write request—causing duplicate transfers, orders, or vault records.
+* **Why our fix works (`IdempotencyService`):** `POST /api/notes` supports an `Idempotency-Key` header scoped strictly per authenticated owner (`owner:key`, preventing cross-user probing). We store a **SHA-256 fingerprint** of the canonical request payload alongside the cached response with a 24-hour TTL and per-key synchronization:
+  * Same key + **same payload** → returns the original note with `Idempotency-Replayed: true` and zero duplicate DB rows.
+  * Same key + **different payload** → fails fast with `409 Conflict`.
+
+---
+
+## Stage 9 → Stage 10: Server-Side Request Forgery (SSRF) Defense
+
+### 16. Cloud Metadata & Internal Network Pivoting (OWASP API7)
+* **How it's attacked:** Whenever an API accepts a user-supplied URL (webhooks, avatars, document fetchers), an attacker submits `http://169.254.169.254/latest/meta-data/` (AWS/GCP/Azure IAM credentials), `https://127.0.0.1/`, internal RFC 1918 hosts (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), or uses **DNS rebinding / HTTP 302 redirects** to bypass naive string checks.
+* **Why our fix works (`SsrfSafeUrlValidator` + `WebhookController`):** Enforces six layered checks on `POST /api/webhooks/validate`:
+  1. `https://` scheme only.
+  2. No embedded credentials (`user:pass@host`).
+  3. Standard port `443` only.
+  4. Exact match against a configured host allowlist (`vault.ssrf.allowed-hosts`).
+  5. **Post-DNS IP validation** resolving all A/AAAA records and blocking loopback, RFC 1918, CGNAT (`100.64.0.0/10`), link-local / cloud metadata (`169.254.0.0/16`, `fe80::/10`), multicast, IPv6 ULA (`fc00::/7`), and IPv4-mapped IPv6 addresses.
+  6. Outbound `HttpClient` configured with `Redirect.NEVER` and a tight 3-second connect timeout.
+
+---
+
+## Stage 10 → Stage 11: Log Scrubbing & Supply-Chain Security
+
+### 17. Credential Leakage in Logs, CRLF Log Injection & Vulnerable Dependencies (CWE-117 / OWASP A06)
+* **How it's attacked:** Debug logs and exception traces often leak `Authorization: Bearer <jwt>`, passwords, refresh tokens, or TOTP codes into centralized log aggregators. Attackers also inject `\r\n` into usernames or headers to forge fake log lines in SIEMs. Meanwhile, unpatched Maven libraries or base Docker images silently introduce critical CVEs.
+* **Why our fix works:**
+  * **Automatic Logback Redaction (`LogSanitizer` + `SanitizingMessageConverter` + `logback-spring.xml`):** Every log line passes through `%sanitizedMsg`, masking Bearer tokens, raw JWTs, JSON/key-value secrets, and `X-Step-Up-Code` headers while neutralizing `\r\n` control characters.
+  * **Automated Supply-Chain Hygiene (`.github/dependabot.yml` + `.github/workflows/security-scan.yml`):** Weekly Dependabot PRs across Maven, Docker, and GitHub Actions, plus a CI pipeline that runs the Java 25 test suite, generates a **CycloneDX SBOM**, and fails builds on HIGH/CRITICAL **Trivy** filesystem or container CVEs.
+
+---
+
 ## Production Checklist Beyond This POC
 To take this POC to production, replace the POC's in-memory/ephemeral components with:
 1. **External OIDC Identity Provider** (Keycloak, Auth0, Okta, Cognito) instead of `InMemoryUserDetailsManager` and ephemeral RSA keys.
