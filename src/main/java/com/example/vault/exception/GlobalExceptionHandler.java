@@ -119,6 +119,13 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(SsrfBlockedException.class)
+    public ProblemDetail handleSsrfBlocked(SsrfBlockedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        problem.setTitle("Outbound URL Blocked (SSRF Protection)");
+        return problem;
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());

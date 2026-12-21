@@ -29,3 +29,10 @@ management:
   endpoint:
     health:
       show-details: never
+
+# Outbound webhook SSRF allowlist (OWASP API7)
+vault:
+  ssrf:
+    allowed-hosts:
+      - hooks.example.com
+      - audit.example.com
