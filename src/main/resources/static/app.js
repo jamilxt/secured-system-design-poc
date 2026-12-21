@@ -133,33 +133,67 @@ async function ensureSignedIn(user = "alice") {
   }
 }
 
+// Judges an attack by what the server returned, so a broken defense is reported as broken.
+function reportAttack(res, { defended, passedUpTo, blockedAt = null, summary, reasoning, expected }) {
+  if (defended) {
+    setPipeline(passedUpTo, blockedAt, summary);
+    showReasoning(reasoning, blockedAt !== null);
+    return;
+  }
+  setPipeline(-1, null, `NOT DEFENDED (HTTP ${res.status})`);
+  pipelineStatus.className = "status-pill status-block";
+  showReasoning(`Defense not confirmed: expected ${expected}, but the server returned HTTP ${res.status}. See the response below.`, true);
+}
+
+// Uses a note that really exists, so a 404 proves the ownership check and not just a missing id.
+async function findBobsNoteId() {
+  const login = await fetch("/api/auth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "bob", password: DEMO_PASSWORDS.bob }),
+  });
+  if (!login.ok) return null;
+  const { accessToken } = await login.json();
+  const res = await fetch("/api/notes", { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) return null;
+  const notes = await res.json();
+  return notes[0]?.id ?? null;
+}
+
 async function runAttack(type, rowEl) {
   document.querySelectorAll(".attack-row").forEach((r) => r.classList.remove("selected"));
   if (rowEl) rowEl.classList.add("selected");
 
   switch (type) {
     case "unauth": {
-      await callApi("GET", "/api/notes", { token: null });
-      setPipeline(0, "auth", "Blocked at Spring Security 7 (401)");
-      showReasoning(
-        "Unauthenticated dump blocked: deny-by-default SecurityFilterChain rejects requests without a valid RS256 Bearer JWT.",
-        true
-      );
+      const res = await callApi("GET", "/api/notes", { token: null });
+      reportAttack(res, {
+        defended: res.status === 401,
+        expected: "401",
+        passedUpTo: 0,
+        blockedAt: "auth",
+        summary: "Blocked at Spring Security 7 (401)",
+        reasoning:
+          "Unauthenticated dump blocked: deny-by-default SecurityFilterChain rejects requests without a valid RS256 Bearer JWT.",
+      });
       break;
     }
     case "sqli": {
       await ensureSignedIn("alice");
       const res = await callApi("GET", "/api/notes/search?q=" + encodeURIComponent("' OR '1'='1"));
-      setPipeline(3, null, `SQLi neutralized (${res.data?.length ?? 0} rows)`);
-      showReasoning(
-        "SQL Injection neutralized: Spring Data JPA binds 'q' as a literal parameter and scopes results to owner='alice' (0 rows returned).",
-        false
-      );
+      reportAttack(res, {
+        defended: res.status === 200 && res.data?.length === 0,
+        expected: "200 with 0 rows",
+        passedUpTo: 3,
+        summary: "SQLi neutralized (0 rows)",
+        reasoning:
+          "SQL Injection neutralized: Spring Data JPA binds 'q' as a literal parameter and scopes results to owner='alice' (0 rows returned).",
+      });
       break;
     }
     case "mass-assignment": {
       await ensureSignedIn("alice");
-      await callApi("POST", "/api/notes", {
+      const res = await callApi("POST", "/api/notes", {
         body: {
           owner: "admin",
           title: "MassAssign Check",
@@ -167,53 +201,79 @@ async function runAttack(type, rowEl) {
           adminOnly: true,
         },
       });
-      setPipeline(2, null, "Mass assignment stripped by Record DTO");
-      showReasoning(
-        "Mass Assignment neutralized: CreateNoteRequest excludes owner and adminOnly; owner is derived strictly from jwt.getSubject() ('alice').",
-        false
-      );
+      reportAttack(res, {
+        defended: res.status === 201 && res.data?.owner === "alice",
+        expected: "201 with owner 'alice'",
+        passedUpTo: 2,
+        summary: "Mass assignment stripped by Record DTO",
+        reasoning:
+          "Mass Assignment neutralized: CreateNoteRequest excludes owner and adminOnly; owner is derived strictly from jwt.getSubject() ('alice').",
+      });
       await loadMyNotes();
       break;
     }
     case "bola": {
       await ensureSignedIn("alice");
-      await callApi("GET", "/api/notes/2");
-      setPipeline(2, "ownership", "Blocked at BOLA / Ownership (404)");
-      showReasoning(
-        "Cross-user BOLA/IDOR blocked: findByIdAndOwner(2, 'alice') rejects access and returns 404 to prevent ID enumeration.",
-        true
-      );
+      const bobsNoteId = await findBobsNoteId();
+      if (bobsNoteId === null) {
+        setPipeline(-1, null, "Inconclusive");
+        pipelineStatus.className = "status-pill status-idle";
+        showReasoning("Inconclusive: could not find one of Bob's notes to target. Wait a moment and try again.", true);
+        break;
+      }
+      const res = await callApi("GET", `/api/notes/${bobsNoteId}`);
+      reportAttack(res, {
+        defended: res.status === 404,
+        expected: "404",
+        passedUpTo: 2,
+        blockedAt: "ownership",
+        summary: "Blocked at BOLA / Ownership (404)",
+        reasoning: `Cross-user BOLA/IDOR blocked: note ${bobsNoteId} exists and belongs to Bob, but findByIdAndOwner(${bobsNoteId}, 'alice') returns 404 to prevent ID enumeration.`,
+      });
       break;
     }
     case "rbac": {
       await ensureSignedIn("alice");
-      await callApi("GET", "/api/admin/notes");
-      setPipeline(0, "auth", "Blocked at Spring Security 7 RBAC (403)");
-      showReasoning(
-        "Privilege escalation blocked: ROLE_USER ('alice') is denied /api/admin/notes by route-level hasRole('ADMIN') and @PreAuthorize.",
-        true
-      );
+      const res = await callApi("GET", "/api/admin/notes");
+      reportAttack(res, {
+        defended: res.status === 403,
+        expected: "403",
+        passedUpTo: 0,
+        blockedAt: "auth",
+        summary: "Blocked at Spring Security 7 RBAC (403)",
+        reasoning:
+          "Privilege escalation blocked: ROLE_USER ('alice') is denied /api/admin/notes by route-level hasRole('ADMIN') and @PreAuthorize.",
+      });
       break;
     }
     case "validation": {
       await ensureSignedIn("alice");
-      await callApi("POST", "/api/notes", {
+      const res = await callApi("POST", "/api/notes", {
         body: { title: "x", secretContent: "" },
       });
-      setPipeline(1, "validation", "Blocked at Bean Validation (400)");
-      showReasoning(
-        "Malformed input rejected with RFC 7807 ProblemDetail (400). Stack traces and internal schema details are never exposed.",
-        true
-      );
+      reportAttack(res, {
+        defended: res.status === 400,
+        expected: "400",
+        passedUpTo: 1,
+        blockedAt: "validation",
+        summary: "Blocked at Bean Validation (400)",
+        reasoning:
+          "Malformed input rejected with RFC 7807 ProblemDetail (400). Stack traces and internal schema details are never exposed.",
+      });
       break;
     }
     case "actuator": {
-      await callApi("GET", "/actuator/env", { token: null });
-      setPipeline(0, "auth", "Blocked: /actuator/env disabled");
-      showReasoning(
-        "Actuator recon blocked: only /actuator/health (show-details: never) is enabled, and Nginx denies /actuator at the edge.",
-        true
-      );
+      const res = await callApi("GET", "/actuator/env", { token: null });
+      const blockedByNginx = res.status === 404;
+      reportAttack(res, {
+        defended: blockedByNginx || res.status === 401,
+        expected: "404 from Nginx or 401 from the app",
+        passedUpTo: blockedByNginx ? -1 : 0,
+        blockedAt: blockedByNginx ? "nginx" : "auth",
+        summary: `Blocked: /actuator/env (${res.status})`,
+        reasoning:
+          "Actuator recon blocked: only /actuator/health (show-details: never) is enabled, and Nginx denies /actuator at the edge.",
+      });
       break;
     }
   }
