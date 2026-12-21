@@ -19,4 +19,5 @@ COPY --from=build --chown=appuser:appgroup /workspace/target/*.jar app.jar
 USER appuser
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.security.egd=file:/dev/./urandom", "-jar", "app.jar"]
+# Prefer Post-Quantum Hybrid TLS 1.3 key exchange (X25519MLKEM768) for outbound JVM TLS calls
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.security.egd=file:/dev/./urandom", "-Djdk.tls.namedGroups=X25519MLKEM768,x25519,secp256r1", "-jar", "app.jar"]

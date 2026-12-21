@@ -3,6 +3,10 @@ package com.example.vault.model;
 import jakarta.persistence.*;
 import java.time.Instant;
 
+/**
+ * Secrets are stored encrypted at rest using ML-KEM-768 + AES-256-GCM
+ * and authenticated with an ML-DSA-65 post-quantum digital signature.
+ */
 @Entity
 @Table(name = "vault_notes")
 public class VaultNote {
@@ -15,8 +19,17 @@ public class VaultNote {
 
     private String title;
 
-    @Column(length = 4000)
+    @Column(length = 8000)
     private String secretContent;
+
+    @Column(length = 4000)
+    private String kemCiphertext;
+
+    @Column(length = 64)
+    private String iv;
+
+    @Column(length = 8000)
+    private String pqcSignature;
 
     private boolean adminOnly;
 
@@ -25,12 +38,27 @@ public class VaultNote {
     public VaultNote() {
     }
 
-    public VaultNote(String owner, String title, String secretContent, boolean adminOnly) {
+    public VaultNote(
+            String owner,
+            String title,
+            String encryptedSecretContent,
+            String kemCiphertext,
+            String iv,
+            String pqcSignature,
+            boolean adminOnly
+    ) {
         this.owner = owner;
         this.title = title;
-        this.secretContent = secretContent;
+        this.secretContent = encryptedSecretContent;
+        this.kemCiphertext = kemCiphertext;
+        this.iv = iv;
+        this.pqcSignature = pqcSignature;
         this.adminOnly = adminOnly;
         this.createdAt = Instant.now();
+    }
+
+    public String integrityPayload() {
+        return owner + "|" + title + "|" + kemCiphertext + "|" + iv + "|" + secretContent;
     }
 
     public Long getId() {
@@ -63,6 +91,30 @@ public class VaultNote {
 
     public void setSecretContent(String secretContent) {
         this.secretContent = secretContent;
+    }
+
+    public String getKemCiphertext() {
+        return kemCiphertext;
+    }
+
+    public void setKemCiphertext(String kemCiphertext) {
+        this.kemCiphertext = kemCiphertext;
+    }
+
+    public String getIv() {
+        return iv;
+    }
+
+    public void setIv(String iv) {
+        this.iv = iv;
+    }
+
+    public String getPqcSignature() {
+        return pqcSignature;
+    }
+
+    public void setPqcSignature(String pqcSignature) {
+        this.pqcSignature = pqcSignature;
     }
 
     public boolean isAdminOnly() {
