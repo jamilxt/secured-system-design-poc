@@ -1,12 +1,14 @@
 package com.example.vault.controller;
 
 import com.example.vault.security.JwtKeyConfig;
+import com.example.vault.security.LoginAttemptService;
 import com.example.vault.security.RefreshTokenService;
 import com.example.vault.security.TokenRevocationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -27,7 +29,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Handles JWT issuance, refresh token rotation with reuse detection, and immediate logout revocation.
+ * Handles JWT issuance (with per-username brute-force lockout), refresh token rotation
+ * with reuse detection, and immediate logout revocation.
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -40,17 +43,20 @@ public class AuthController {
     private final JwtEncoder jwtEncoder;
     private final RefreshTokenService refreshTokenService;
     private final TokenRevocationService tokenRevocationService;
+    private final LoginAttemptService loginAttemptService;
 
     public AuthController(
             AuthenticationManager authenticationManager,
             JwtEncoder jwtEncoder,
             RefreshTokenService refreshTokenService,
-            TokenRevocationService tokenRevocationService
+            TokenRevocationService tokenRevocationService,
+            LoginAttemptService loginAttemptService
     ) {
         this.authenticationManager = authenticationManager;
         this.jwtEncoder = jwtEncoder;
         this.refreshTokenService = refreshTokenService;
         this.tokenRevocationService = tokenRevocationService;
+        this.loginAttemptService = loginAttemptService;
     }
 
     public record LoginRequest(
@@ -72,9 +78,20 @@ public class AuthController {
 
     @PostMapping("/token")
     public TokenResponse issueToken(@Valid @RequestBody LoginRequest request) {
-        Authentication auth = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.username(), request.password())
-        );
+        // Application-level per-username rate limit & lockout (defends against IP-rotating botnets)
+        loginAttemptService.checkAllowed(request.username());
+
+        Authentication auth;
+        try {
+            auth = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(request.username(), request.password())
+            );
+        } catch (BadCredentialsException ex) {
+            loginAttemptService.recordFailure(request.username());
+            throw ex;
+        }
+
+        loginAttemptService.recordSuccess(request.username());
 
         List<String> roles = auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
