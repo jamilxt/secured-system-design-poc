@@ -116,6 +116,6 @@ class PostQuantumCryptoTest {
     void securityLabFrontendIsServed() throws Exception {
         mockMvc.perform(get("/index.html"))
                 .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Secured System Design Lab")));
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Vault Security Console")));
     }
 }

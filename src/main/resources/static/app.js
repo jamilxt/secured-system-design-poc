@@ -4,14 +4,14 @@ const DEMO_PASSWORDS = {
   admin: "AdminStrongPass!2026",
 };
 
-const STAGES = ["nginx", "auth", "validation", "ownership", "pqc", "db"];
-
 let activeUser = "anonymous";
 let activeToken = null;
 let currentXray = null;
 
 const pipelineStatus = document.getElementById("pipeline-status");
 const jwtClaimsEl = document.getElementById("jwt-claims");
+const jwtUserBadge = document.getElementById("jwt-user-badge");
+const pqcKeysEl = document.getElementById("pqc-keys");
 const httpStatusBadge = document.getElementById("http-status-badge");
 const defenseReasoning = document.getElementById("defense-reasoning");
 const httpRequestEl = document.getElementById("http-request");
@@ -33,7 +33,7 @@ function setPipeline(passedUpToIndex, blockedAtStage = null, summaryText = "") {
   });
 
   pipelineStatus.textContent = summaryText;
-  pipelineStatus.className = "badge " + (blockedAtStage ? "badge-block" : "badge-pass");
+  pipelineStatus.className = "status-pill " + (blockedAtStage ? "status-block" : "status-pass");
 }
 
 function decodeJwt(token) {
@@ -46,16 +46,29 @@ function decodeJwt(token) {
   }
 }
 
+function activateTab(tabName) {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const isActive = btn.dataset.tab === tabName;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${tabName}`);
+  });
+}
+
 async function switchUser(user) {
   activeUser = user;
-  document.querySelectorAll(".id-btn").forEach((b) => {
+  document.querySelectorAll(".seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.user === user);
   });
 
   if (user === "anonymous") {
     activeToken = null;
     jwtClaimsEl.textContent = "Not authenticated (no Bearer token).";
-    notesListEl.innerHTML = '<p class="muted">Sign in as Alice, Bob, or Admin to view your encrypted notes.</p>';
+    jwtUserBadge.textContent = "Anonymous";
+    jwtUserBadge.className = "status-pill status-idle";
+    notesListEl.innerHTML = '<p class="empty-state">Select Alice, Bob, or Admin in the top bar to view encrypted notes.</p>';
     return;
   }
 
@@ -68,7 +81,9 @@ async function switchUser(user) {
   const data = await res.json();
   activeToken = data.accessToken;
   jwtClaimsEl.textContent = decodeJwt(activeToken);
-  setPipeline(1, null, `Authenticated as ${user} (RS256 JWT issued)`);
+  jwtUserBadge.textContent = `${user} (RS256)`;
+  jwtUserBadge.className = "status-pill status-pass";
+  setPipeline(1, null, `Authenticated as ${user}`);
   await loadMyNotes();
 }
 
@@ -101,15 +116,15 @@ async function callApi(method, url, { body = null, token = activeToken } = {}) {
 
   httpRequestEl.textContent = reqDisplay;
   httpResponseEl.textContent = formatted;
-  httpStatusBadge.textContent = `HTTP ${res.status} ${res.statusText}`;
-  httpStatusBadge.className = "badge " + (res.ok ? "badge-pass" : "badge-block");
+  httpStatusBadge.textContent = `${res.status} ${res.statusText}`;
+  httpStatusBadge.className = "status-pill " + (res.ok ? "status-pass" : "status-block");
 
   return { status: res.status, ok: res.ok, data: parsed };
 }
 
 function showReasoning(text, blocked) {
   defenseReasoning.textContent = text;
-  defenseReasoning.className = "reasoning-box " + (blocked ? "blocked" : "ok");
+  defenseReasoning.className = "callout " + (blocked ? "callout-block" : "callout-pass");
 }
 
 async function ensureSignedIn(user = "alice") {
@@ -118,13 +133,16 @@ async function ensureSignedIn(user = "alice") {
   }
 }
 
-async function runAttack(type) {
+async function runAttack(type, rowEl) {
+  document.querySelectorAll(".attack-row").forEach((r) => r.classList.remove("selected"));
+  if (rowEl) rowEl.classList.add("selected");
+
   switch (type) {
     case "unauth": {
       await callApi("GET", "/api/notes", { token: null });
-      setPipeline(0, "auth", "BLOCKED at Layer 2: Spring Security 7 (401 Unauthorized)");
+      setPipeline(0, "auth", "Blocked at Spring Security 7 (401)");
       showReasoning(
-        "Attack: Anonymous attacker tries to dump all secrets. Defense: Deny-by-default SecurityFilterChain rejects requests without a valid RS256 Bearer JWT.",
+        "Unauthenticated dump blocked: deny-by-default SecurityFilterChain rejects requests without a valid RS256 Bearer JWT.",
         true
       );
       break;
@@ -132,9 +150,9 @@ async function runAttack(type) {
     case "sqli": {
       await ensureSignedIn("alice");
       const res = await callApi("GET", "/api/notes/search?q=" + encodeURIComponent("' OR '1'='1"));
-      setPipeline(3, null, `NEUTRALIZED at Layer 4: Parameterized JPA returned ${res.data?.length ?? 0} rows`);
+      setPipeline(3, null, `SQLi neutralized (${res.data?.length ?? 0} rows)`);
       showReasoning(
-        "Attack: SQL Injection (' OR '1'='1) used to dump every row in Commit 1. Defense: Spring Data JPA binds 'q' as a literal parameter AND scopes by owner='alice' -> 0 rows returned.",
+        "SQL Injection neutralized: Spring Data JPA binds 'q' as a literal parameter and scopes results to owner='alice' (0 rows returned).",
         false
       );
       break;
@@ -144,14 +162,14 @@ async function runAttack(type) {
       await callApi("POST", "/api/notes", {
         body: {
           owner: "admin",
-          title: "MassAssign Test",
+          title: "MassAssign Check",
           secretContent: "attempted-escalation",
           adminOnly: true,
         },
       });
-      setPipeline(2, null, "NEUTRALIZED at Layer 3: Record DTO stripped owner & adminOnly");
+      setPipeline(2, null, "Mass assignment stripped by Record DTO");
       showReasoning(
-        "Attack: Attacker injects owner='admin' and adminOnly=true into JSON. Defense: CreateNoteRequest record DTO excludes privileged fields; owner is forced from jwt.getSubject() ('alice').",
+        "Mass Assignment neutralized: CreateNoteRequest excludes owner and adminOnly; owner is derived strictly from jwt.getSubject() ('alice').",
         false
       );
       await loadMyNotes();
@@ -160,9 +178,9 @@ async function runAttack(type) {
     case "bola": {
       await ensureSignedIn("alice");
       await callApi("GET", "/api/notes/2");
-      setPipeline(2, "ownership", "BLOCKED at Layer 4: BOLA/IDOR Ownership Check (404)");
+      setPipeline(2, "ownership", "Blocked at BOLA / Ownership (404)");
       showReasoning(
-        "Attack: Authenticated 'alice' guesses Bob's note ID (/api/notes/2). Defense: findByIdAndOwner(2, 'alice') fails and returns 404 (not 403) so Alice cannot even confirm ID 2 exists.",
+        "Cross-user BOLA/IDOR blocked: findByIdAndOwner(2, 'alice') rejects access and returns 404 to prevent ID enumeration.",
         true
       );
       break;
@@ -170,9 +188,9 @@ async function runAttack(type) {
     case "rbac": {
       await ensureSignedIn("alice");
       await callApi("GET", "/api/admin/notes");
-      setPipeline(0, "auth", "BLOCKED at Layer 2: Spring Security 7 RBAC (403 Forbidden)");
+      setPipeline(0, "auth", "Blocked at Spring Security 7 RBAC (403)");
       showReasoning(
-        "Attack: Regular ROLE_USER ('alice') attempts to call /api/admin/notes. Defense: Route-level hasRole('ADMIN') + @PreAuthorize reject with 403 Forbidden.",
+        "Privilege escalation blocked: ROLE_USER ('alice') is denied /api/admin/notes by route-level hasRole('ADMIN') and @PreAuthorize.",
         true
       );
       break;
@@ -182,18 +200,18 @@ async function runAttack(type) {
       await callApi("POST", "/api/notes", {
         body: { title: "x", secretContent: "" },
       });
-      setPipeline(1, "validation", "BLOCKED at Layer 3: Bean Validation (400 ProblemDetail)");
+      setPipeline(1, "validation", "Blocked at Bean Validation (400)");
       showReasoning(
-        "Attack: Malformed payload probes for stack traces or internal errors. Defense: @Valid rejects with RFC 7807 ProblemDetail (400) without exposing stack traces or DB internals.",
+        "Malformed input rejected with RFC 7807 ProblemDetail (400). Stack traces and internal schema details are never exposed.",
         true
       );
       break;
     }
     case "actuator": {
       await callApi("GET", "/actuator/env", { token: null });
-      setPipeline(0, "auth", "BLOCKED: /actuator/env disabled & gated (401/404)");
+      setPipeline(0, "auth", "Blocked: /actuator/env disabled");
       showReasoning(
-        "Attack: Attacker probes /actuator/env to steal environment secrets. Defense: Actuator exposes only /actuator/health (show-details: never) and Nginx blocks /actuator at the edge.",
+        "Actuator recon blocked: only /actuator/health (show-details: never) is enabled, and Nginx denies /actuator at the edge.",
         true
       );
       break;
@@ -211,14 +229,14 @@ async function loadMyNotes() {
   const notes = await res.json();
 
   if (!notes.length) {
-    notesListEl.innerHTML = '<p class="muted">No notes yet. Create one above!</p>';
+    notesListEl.innerHTML = '<p class="empty-state">No notes yet. Create one above.</p>';
     return;
   }
 
   notesListEl.innerHTML = "";
   for (const note of notes) {
     const row = document.createElement("div");
-    row.className = "note-item";
+    row.className = "note-row";
 
     const info = document.createElement("div");
     const titleEl = document.createElement("div");
@@ -227,18 +245,18 @@ async function loadMyNotes() {
 
     const metaEl = document.createElement("div");
     metaEl.className = "note-meta";
-    metaEl.textContent = `Owner: ${note.owner} • ${note.pqcProtection}`;
+    metaEl.textContent = `Owner: ${note.owner} · ${note.pqcProtection}`;
 
     const secretEl = document.createElement("div");
     secretEl.className = "note-secret";
-    secretEl.textContent = `Decrypted: ${note.secretContent}`;
+    secretEl.textContent = note.secretContent;
 
     info.append(titleEl, metaEl, secretEl);
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn-secondary";
-    btn.textContent = "PQC X-Ray";
+    btn.className = "btn btn-ghost";
+    btn.textContent = "Inspect PQC";
     btn.addEventListener("click", () => inspectPqc(note));
 
     row.append(info, btn);
@@ -249,53 +267,48 @@ async function loadMyNotes() {
 async function inspectPqc(note) {
   const res = await callApi("GET", `/api/pqc/inspect/${note.id}`);
   if (!res.ok) {
-    setPipeline(2, "ownership", "BLOCKED: Only the note owner can inspect raw PQC envelope");
-    showReasoning("PQC X-Ray endpoint is strictly owner-scoped via findByIdAndOwner().", true);
+    setPipeline(2, "ownership", "Blocked: Owner-only PQC inspection");
     return;
   }
 
   currentXray = { note, db: res.data };
-  setPipeline(5, null, `PQC X-Ray loaded for note #${note.id} (ML-KEM-768 + ML-DSA-65)`);
-  showReasoning(
-    "Database stores ONLY ML-KEM-768 encapsulated key + AES-256-GCM ciphertext + ML-DSA-65 signature. Plaintext never touches disk.",
-    false
-  );
+  setPipeline(5, null, `PQC X-Ray loaded for note #${note.id}`);
 
-  xrayContentEl.className = "xray-grid";
+  xrayContentEl.className = "xray-stack";
   xrayContentEl.innerHTML = "";
 
-  const ownerBox = document.createElement("div");
-  ownerBox.className = "xray-box owner-view";
-  ownerBox.innerHTML = '<div class="xray-label">Authorized Owner View (Decrypted In Memory)</div>';
+  const ownerCard = document.createElement("div");
+  ownerCard.className = "xray-card owner";
+  ownerCard.innerHTML = '<div class="xray-card-title">Authorized Owner View (Decrypted in Memory)</div>';
   const ownerPre = document.createElement("pre");
-  ownerPre.className = "code-box";
+  ownerPre.className = "code-block";
   ownerPre.textContent = JSON.stringify(
     { id: note.id, owner: note.owner, title: note.title, plaintextSecret: note.secretContent },
     null,
     2
   );
-  ownerBox.append(ownerPre);
+  ownerCard.append(ownerPre);
 
-  const dbBox = document.createElement("div");
-  dbBox.className = "xray-box db-view";
-  dbBox.innerHTML = '<div class="xray-label">Raw Database Row (What an Attacker Dumping DB Sees)</div>';
+  const dbCard = document.createElement("div");
+  dbCard.className = "xray-card db";
+  dbCard.innerHTML = '<div class="xray-card-title">Raw Database Row (ML-KEM-768 + AES-256-GCM + ML-DSA-65)</div>';
   const dbPre = document.createElement("pre");
-  dbPre.className = "code-box";
+  dbPre.className = "code-block";
   dbPre.textContent = JSON.stringify(
     {
       kemAlgorithm: res.data.kemAlgorithm,
       dsaAlgorithm: res.data.dsaAlgorithm,
       dbEncryptedSecret: res.data.dbEncryptedSecret,
       dbIv: res.data.dbIv,
-      dbKemCiphertext: res.data.dbKemCiphertext.slice(0, 120) + "... (" + res.data.dbKemCiphertext.length + " chars)",
-      dbPqcSignature: res.data.dbPqcSignature.slice(0, 120) + "... (" + res.data.dbPqcSignature.length + " chars)",
+      dbKemCiphertext: res.data.dbKemCiphertext.slice(0, 96) + `... (${res.data.dbKemCiphertext.length} chars)`,
+      dbPqcSignature: res.data.dbPqcSignature.slice(0, 96) + `... (${res.data.dbPqcSignature.length} chars)`,
     },
     null,
     2
   );
-  dbBox.append(dbPre);
+  dbCard.append(dbPre);
 
-  xrayContentEl.append(ownerBox, dbBox);
+  xrayContentEl.append(ownerCard, dbCard);
   xrayActionsEl.classList.remove("hidden");
   verifyResultEl.classList.add("hidden");
 }
@@ -315,29 +328,53 @@ async function verifySignature(tamper) {
 
   verifyResultEl.classList.remove("hidden");
   if (res.data?.valid) {
-    setPipeline(4, null, "PASSED at Layer 5: ML-DSA-65 signature VALID");
-    verifyResultEl.className = "reasoning-box ok";
-    verifyResultEl.textContent = "VALID (ML-DSA-65): Record authenticity & integrity cryptographically verified.";
+    setPipeline(4, null, "ML-DSA-65 signature valid");
+    verifyResultEl.className = "callout callout-pass";
+    verifyResultEl.textContent = "VALID (ML-DSA-65): Record authenticity and integrity verified.";
   } else {
-    setPipeline(3, "pqc", "BLOCKED at Layer 5: ML-DSA-65 DETECTED 1-BYTE TAMPERING!");
-    verifyResultEl.className = "reasoning-box blocked";
+    setPipeline(3, "pqc", "ML-DSA-65 detected 1-byte tampering");
+    verifyResultEl.className = "callout callout-block";
     verifyResultEl.textContent =
-      "INVALID (ML-DSA-65): Tampering detected! Mutating even 1 byte of the database row invalidates the post-quantum signature.";
+      "INVALID (ML-DSA-65): Tampering detected. Mutating a single byte of the database row invalidates the post-quantum signature.";
   }
 }
 
-// Event wiring
-document.querySelectorAll(".id-btn").forEach((btn) => {
+async function loadPqcKeys() {
+  await ensureSignedIn(activeUser === "anonymous" ? "alice" : activeUser);
+  const res = await fetch("/api/pqc/public-keys", {
+    headers: { Authorization: `Bearer ${activeToken}` },
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  pqcKeysEl.textContent = JSON.stringify(
+    {
+      kemAlgorithm: data.kemAlgorithm,
+      dsaAlgorithm: data.dsaAlgorithm,
+      mlKemPublicKeyBase64: data.mlKemPublicKeyBase64.slice(0, 140) + `... (${data.mlKemPublicKeyBase64.length} chars)`,
+      mlDsaPublicKeyBase64: data.mlDsaPublicKeyBase64.slice(0, 140) + `... (${data.mlDsaPublicKeyBase64.length} chars)`,
+    },
+    null,
+    2
+  );
+}
+
+// Event bindings
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+});
+
+document.querySelectorAll(".seg-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchUser(btn.dataset.user));
 });
 
-document.querySelectorAll(".attack-btn").forEach((btn) => {
-  btn.addEventListener("click", () => runAttack(btn.dataset.attack));
+document.querySelectorAll(".attack-row").forEach((row) => {
+  row.addEventListener("click", () => runAttack(row.dataset.attack, row));
 });
 
 document.getElementById("refresh-notes-btn").addEventListener("click", () => loadMyNotes());
 document.getElementById("verify-sig-btn").addEventListener("click", () => verifySignature(false));
 document.getElementById("tamper-sig-btn").addEventListener("click", () => verifySignature(true));
+document.getElementById("load-keys-btn").addEventListener("click", () => loadPqcKeys());
 
 document.getElementById("create-note-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -350,11 +387,7 @@ document.getElementById("create-note-form").addEventListener("submit", async (e)
 
   const res = await callApi("POST", "/api/notes", { body: { title, secretContent } });
   if (res.ok) {
-    setPipeline(5, null, "ENCRYPTED & SIGNED: Stored with ML-KEM-768 + AES-256-GCM + ML-DSA-65");
-    showReasoning(
-      "Secret passed JWT auth, DTO validation, was encrypted with a fresh ML-KEM-768 shared key + AES-256-GCM, and signed with ML-DSA-65.",
-      false
-    );
+    setPipeline(5, null, "Encrypted (ML-KEM-768) & Signed (ML-DSA-65)");
     form.reset();
     await loadMyNotes();
   }
