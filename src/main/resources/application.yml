@@ -1,7 +1,7 @@
-# INTENTIONALLY INSECURE CONFIGURATION (Commit 1 Baseline)
 server:
-  address: 0.0.0.0
+  address: ${SERVER_ADDRESS:127.0.0.1}
   port: 8080
+  forward-headers-strategy: framework
   error:
     include-stacktrace: always
     include-message: always
