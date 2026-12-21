@@ -9,8 +9,15 @@ import com.example.vault.pqc.PqcCryptoService;
 import com.example.vault.repository.VaultNoteRepository;
 import com.example.vault.security.TotpService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -20,15 +27,19 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 /**
- * Fully authenticated, ownership-enforced, and Post-Quantum protected controller.
+ * Fully authenticated, ownership-enforced, bounded, and Post-Quantum protected controller.
  * - Secrets are encrypted at rest with Java 25 native ML-KEM-768 + AES-256-GCM.
  * - Integrity is verified on every read with Java 25 native ML-DSA-65 signatures.
  * - High-risk bulk secret export requires fresh RFC 6238 TOTP step-up MFA.
+ * - All list endpoints enforce strict pagination caps (OWASP API4) to bound PQC CPU/memory usage.
  */
 @RestController
 @RequestMapping("/api")
 @Validated
 public class VaultNoteController {
+
+    public static final int DEFAULT_PAGE_SIZE = 20;
+    public static final int MAX_PAGE_SIZE = 50;
 
     private final VaultNoteRepository repository;
     private final PqcCryptoService pqc;
@@ -45,10 +56,16 @@ public class VaultNoteController {
     }
 
     @GetMapping("/notes")
-    public List<NoteResponse> listMyNotes(@AuthenticationPrincipal Jwt jwt) {
-        return repository.findByOwner(jwt.getSubject()).stream()
-                .map(this::verifyAndDecrypt)
-                .toList();
+    public ResponseEntity<List<NoteResponse>> listMyNotes(
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "20")
+            @Min(value = 1, message = "size must be >= 1")
+            @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+        Page<VaultNote> slice = repository.findByOwner(jwt.getSubject(), pageable);
+        return pagedResponse(slice);
     }
 
     @GetMapping("/notes/{id}")
@@ -98,24 +115,49 @@ public class VaultNoteController {
                     "Valid TOTP step-up authentication code required in X-Step-Up-Code header"
             );
         }
-        return repository.findByOwner(jwt.getSubject()).stream()
+        Pageable bounded = PageRequest.of(0, MAX_PAGE_SIZE, Sort.by(Sort.Direction.ASC, "id"));
+        return repository.findByOwner(jwt.getSubject(), bounded).stream()
                 .map(this::verifyAndDecrypt)
                 .toList();
     }
 
     @GetMapping("/notes/search")
-    public List<NoteResponse> search(@RequestParam @Size(max = 100) String q, @AuthenticationPrincipal Jwt jwt) {
-        return repository.findByOwnerAndTitleContainingIgnoreCase(jwt.getSubject(), q).stream()
-                .map(this::verifyAndDecrypt)
-                .toList();
+    public ResponseEntity<List<NoteResponse>> search(
+            @RequestParam @Size(max = 100) String q,
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "20")
+            @Min(value = 1, message = "size must be >= 1")
+            @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+        Page<VaultNote> slice = repository.findByOwnerAndTitleContainingIgnoreCase(jwt.getSubject(), q, pageable);
+        return pagedResponse(slice);
     }
 
     @GetMapping("/admin/notes")
     @PreAuthorize("hasRole('ADMIN')")
-    public List<NoteResponse> adminAuditAllNotes() {
-        return repository.findAll().stream()
+    public ResponseEntity<List<NoteResponse>> adminAuditAllNotes(
+            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "20")
+            @Min(value = 1, message = "size must be >= 1")
+            @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size
+    ) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+        Page<VaultNote> slice = repository.findAll(pageable);
+        return pagedResponse(slice);
+    }
+
+    private ResponseEntity<List<NoteResponse>> pagedResponse(Page<VaultNote> slice) {
+        List<NoteResponse> items = slice.getContent().stream()
                 .map(this::verifyAndDecrypt)
                 .toList();
+        return ResponseEntity.ok()
+                .header("X-Page", String.valueOf(slice.getNumber()))
+                .header("X-Page-Size", String.valueOf(slice.getSize()))
+                .header("X-Total-Count", String.valueOf(slice.getTotalElements()))
+                .header("X-Total-Pages", String.valueOf(slice.getTotalPages()))
+                .body(items);
     }
 
     private NoteResponse verifyAndDecrypt(VaultNote note) {
