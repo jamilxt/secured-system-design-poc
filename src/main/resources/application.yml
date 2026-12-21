@@ -3,9 +3,9 @@ server:
   port: 8080
   forward-headers-strategy: framework
   error:
-    include-stacktrace: always
-    include-message: always
-    include-binding-errors: always
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
 
 spring:
   application:
@@ -16,15 +16,16 @@ spring:
     username: sa
     password: ""
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: update
 
-# VULNERABLE: Exposes all actuator endpoints publicly with full details
+# Hardened Actuator: expose only health with zero internal details
 management:
   endpoints:
     web:
       exposure:
-        include: "*"
+        include: health
   endpoint:
     health:
-      show-details: always
+      show-details: never
