@@ -249,7 +249,9 @@ async function loadMyNotes() {
 
     const secretEl = document.createElement("div");
     secretEl.className = "note-secret";
-    secretEl.textContent = note.secretContent;
+    secretEl.textContent = note.integrityVerified
+      ? note.secretContent
+      : "Integrity check failed: this row was changed outside the application. Secret withheld.";
 
     info.append(titleEl, metaEl, secretEl);
 

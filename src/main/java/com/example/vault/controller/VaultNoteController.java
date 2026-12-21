@@ -9,6 +9,8 @@ import com.example.vault.repository.VaultNoteRepository;
 import com.example.vault.service.VaultNoteService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Size;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,6 +28,8 @@ import java.util.List;
 @RequestMapping("/api")
 public class VaultNoteController {
 
+    private static final Logger log = LoggerFactory.getLogger(VaultNoteController.class);
+
     private final VaultNoteRepository repository;
     private final PqcCryptoService pqc;
     private final VaultNoteService notes;
@@ -39,7 +43,7 @@ public class VaultNoteController {
     @GetMapping("/notes")
     public List<NoteResponse> listMyNotes(@AuthenticationPrincipal Jwt jwt) {
         return repository.findByOwner(jwt.getSubject()).stream()
-                .map(this::verifyAndDecrypt)
+                .map(this::toListEntry)
                 .toList();
     }
 
@@ -68,7 +72,7 @@ public class VaultNoteController {
     @GetMapping("/notes/search")
     public List<NoteResponse> search(@RequestParam @Size(max = 100) String q, @AuthenticationPrincipal Jwt jwt) {
         return repository.findByOwnerAndTitleContainingIgnoreCase(jwt.getSubject(), q).stream()
-                .map(this::verifyAndDecrypt)
+                .map(this::toListEntry)
                 .toList();
     }
 
@@ -76,14 +80,33 @@ public class VaultNoteController {
     @PreAuthorize("hasRole('ADMIN')")
     public List<NoteResponse> adminAuditAllNotes() {
         return repository.findAll().stream()
-                .map(this::verifyAndDecrypt)
+                .map(this::toListEntry)
                 .toList();
     }
 
+    /**
+     * One tampered row must not hide every other note, so lists flag it instead of failing.
+     */
+    private NoteResponse toListEntry(VaultNote note) {
+        if (!hasValidSignature(note)) {
+            log.warn("PQC ML-DSA integrity verification failed for note id={}", note.getId());
+            return NoteResponse.tampered(note);
+        }
+        return decrypt(note);
+    }
+
+    private boolean hasValidSignature(VaultNote note) {
+        return pqc.verify(note.integrityPayload(), note.getPqcSignature());
+    }
+
     private NoteResponse verifyAndDecrypt(VaultNote note) {
-        if (!pqc.verify(note.integrityPayload(), note.getPqcSignature())) {
+        if (!hasValidSignature(note)) {
             throw new IllegalStateException("PQC ML-DSA integrity verification failed for note id=" + note.getId());
         }
+        return decrypt(note);
+    }
+
+    private NoteResponse decrypt(VaultNote note) {
         String plaintext = pqc.decrypt(note.getKemCiphertext(), note.getIv(), note.getSecretContent());
         return NoteResponse.from(note, plaintext);
     }

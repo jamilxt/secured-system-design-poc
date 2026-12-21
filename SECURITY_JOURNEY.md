@@ -77,7 +77,7 @@ This document explains **how each vulnerability in Commit 1 could be exploited**
 
 ### 11. Quantum Signature Forgery & Silent Database Tampering
 * **How it's attacked:** A future quantum computer can forge RSA/ECDSA signatures. Additionally, an attacker who gains direct DB write access could modify a stored record or swap ciphertexts between rows.
-* **Why our fix works:** Every note's canonical payload (`id|owner|title|adminOnly|createdAt|kemCiphertext|iv|ciphertext`, i.e. every column except the signature) is signed with Java 25 native **ML-DSA-65 (NIST FIPS 204 / JEP 497)** and verified on every read. Any single-byte tampering causes immediate verification failure.
+* **Why our fix works:** Every note's canonical payload (`id|owner|title|adminOnly|createdAt|kemCiphertext|iv|ciphertext`, i.e. every column except the signature) is signed with Java 25 native **ML-DSA-65 (NIST FIPS 204 / JEP 497)** and verified on every read. Any single-byte tampering causes immediate verification failure: reading that note is refused, and lists return it with `integrityVerified: false` and no secret, so one bad row cannot hide the rest.
 
 ---
 
