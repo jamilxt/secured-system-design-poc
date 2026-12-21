@@ -1,0 +1,86 @@
+# Secured System Design POC (Spring Boot 4 + Java 25 LTS + Nginx + PQC)
+
+A step-by-step Git history demonstrating how to transform an **intentionally vulnerable REST API behind Nginx** into a **defense-in-depth, Post-Quantum secured system** using **Spring Boot 4.0.11**, **Spring Security 7**, and **Java 25 LTS** native Post-Quantum Cryptography (**FIPS 203 `ML-KEM-768`** & **FIPS 204 `ML-DSA-65`**).
+
+## Target Defense-in-Depth Architecture
+
+```mermaid
+flowchart LR
+    Client["Client"] -->|"HTTPS TLS 1.3 (X25519MLKEM768)"| Nginx["Nginx Edge Proxy<br/>HSTS • Rate Limits • Header Hygiene<br/>Blocks /actuator • Drops HTTP->HTTPS"]
+    Nginx -->|"Internal Docker Network (backend)<br/>No Host Port Exposed"| App["Spring Boot 4 + Java 25 LTS<br/>Non-Root • Read-Only FS • Cap Drop ALL"]
+    subgraph AppLayers["Application Security Layers"]
+        direction TB
+        Auth["Spring Security 7<br/>Stateless RS256 JWT • RBAC • CORS"]
+        API["Controller & Validation<br/>Record DTOs • BOLA/IDOR Ownership • RFC 7807"]
+        PQC["Java 25 Native PQC<br/>ML-KEM-768 + AES-256-GCM (At Rest)<br/>ML-DSA-65 Signatures (Tamper Detection)"]
+    end
+    App --> AppLayers
+    PQC --> DB[("H2 / SQL DB<br/>Parameterized JPA Queries<br/>Ciphertext + Signatures Only")]
+```
+
+## Step-by-Step Commit Progression
+
+Inspect any stage with `git show <commit>` or `git checkout <commit>`:
+
+| Stage | Commit | Focus | Key Threats Mitigated |
+| :--- | :--- | :--- | :--- |
+| **1** | `feat: bootstrap vulnerable Spring Boot 4 API behind insecure Nginx` | Intentionally vulnerable baseline | Documents SQLi, Mass Assignment, BOLA/IDOR, plaintext HTTP, root container, exposed Actuator |
+| **2** | `security(infra): harden Dockerfile, docker-compose network isolation, and Nginx reverse proxy` | Server, Container & Edge Layer | Direct backend bypass, container breakout, MITM, Slowloris/DoS, header spoofing, edge `/actuator` exposure |
+| **3** | `security(api): fix SQL injection, mass assignment, validation, error leakage, and actuator` | API & Data Validation Layer | SQL Injection (OWASP A03), Mass Assignment (API3), info leakage via stack traces, `/actuator/env` exposure |
+| **4** | `security(auth): add Spring Security 7 stateless JWT auth, RBAC, and BOLA/IDOR protection` | Authentication & Authorization Layer | Unauthenticated access (API2), cross-user IDOR/BOLA (API1), privilege escalation (API5), username enumeration |
+| **5** | `security(pqc): add Java 25 native ML-KEM-768, ML-DSA-65, and hybrid PQC TLS 1.3` | Post-Quantum Cryptography Layer | "Harvest Now, Decrypt Later" (HNDL) quantum decryption, quantum signature forgery, silent DB tampering |
+| **6** | `docs: add architecture guide and attack-vs-defense security walkthrough` | Documentation | Complete reasoning, exploit payloads, and verification guide |
+
+For the full **why we did each control + how each vulnerability is attacked**, see [`SECURITY_JOURNEY.md`](./SECURITY_JOURNEY.md).
+
+---
+
+## Quick Start
+
+### 1. Run the Full Test Suite (Java 25 LTS)
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-25-amazon-corretto   # or your JDK 25 path
+export PATH="$JAVA_HOME/bin:$PATH"
+mvn test
+```
+
+### 2. Run Locally (Spring Boot on `127.0.0.1:8080`)
+```bash
+mvn spring-boot:run
+```
+
+### 3. Run Full Stack with Hardened Nginx + Docker
+```bash
+./scripts/generate-dev-certs.sh
+docker compose up --build
+```
+
+### 4. Try the Secured API (curl walkthrough)
+```bash
+# 1. Unauthenticated request -> 401 Unauthorized
+curl -sk https://localhost/api/notes
+
+# 2. Authenticate as alice -> receive short-lived RS256 JWT
+TOKEN=$(curl -sk -X POST https://localhost/api/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"AliceStrongPass!2026"}' | jq -r .accessToken)
+
+# 3. Create a note (encrypted at rest with ML-KEM-768+AES-256-GCM & signed with ML-DSA-65)
+curl -sk -X POST https://localhost/api/notes \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Prod DB Key","secretContent":"pg-secret-2026"}'
+
+# 4. List Alice's notes (only Alice's records, decrypted & signature-verified)
+curl -sk https://localhost/api/notes -H "Authorization: Bearer $TOKEN"
+
+# 5. Inspect PQC public keys (ML-KEM-768 & ML-DSA-65)
+curl -sk https://localhost/api/pqc/public-keys -H "Authorization: Bearer $TOKEN"
+```
+
+### Demo Credentials (POC Only)
+| Username | Password | Roles |
+| :--- | :--- | :--- |
+| `alice` | `AliceStrongPass!2026` | `USER` |
+| `bob` | `BobStrongPass!2026` | `USER` |
+| `admin` | `AdminStrongPass!2026` | `ADMIN`, `USER` |
