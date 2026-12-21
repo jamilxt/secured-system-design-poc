@@ -90,5 +90,32 @@ class PostQuantumCryptoTest {
         mockMvc.perform(get("/api/notes/" + id).header("Authorization", "Bearer " + aliceToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.secretContent").value(plaintextSecret));
+
+        // Confirm owner can inspect PQC envelope via X-Ray endpoint
+        mockMvc.perform(get("/api/pqc/inspect/" + id).header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.kemAlgorithm").value("ML-KEM-768"))
+                .andExpect(jsonPath("$.dbKemCiphertext").isNotEmpty())
+                .andExpect(jsonPath("$.dbPqcSignature").isNotEmpty());
+
+        // Confirm another user (Bob) cannot inspect Alice's PQC envelope (BOLA blocked)
+        String bobTokenBody = mockMvc.perform(post("/api/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"bob","password":"BobStrongPass!2026"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String bobToken = objectMapper.readTree(bobTokenBody).get("accessToken").asText();
+
+        mockMvc.perform(get("/api/pqc/inspect/" + id).header("Authorization", "Bearer " + bobToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void securityLabFrontendIsServed() throws Exception {
+        mockMvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Secured System Design Lab")));
     }
 }

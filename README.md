@@ -30,6 +30,7 @@ Inspect any stage with `git show <commit>` or `git checkout <commit>`:
 | **4** | `security(auth): add Spring Security 7 stateless JWT auth, RBAC, and BOLA/IDOR protection` | Authentication & Authorization Layer | Unauthenticated access (API2), cross-user IDOR/BOLA (API1), privilege escalation (API5), username enumeration |
 | **5** | `security(pqc): add Java 25 native ML-KEM-768, ML-DSA-65, and hybrid PQC TLS 1.3` | Post-Quantum Cryptography Layer | "Harvest Now, Decrypt Later" (HNDL) quantum decryption, quantum signature forgery, silent DB tampering |
 | **6** | `docs: add architecture guide and attack-vs-defense security walkthrough` | Documentation | Complete reasoning, exploit payloads, and verification guide |
+| **7** | `feat(ui): add interactive Security Lab & Post-Quantum X-Ray dashboard` | Interactive Visualization | Live defense-in-depth pipeline, 1-click Red Team attack simulator, and ML-KEM/ML-DSA X-Ray inspector |
 
 For the full **why we did each control + how each vulnerability is attacked**, see [`SECURITY_JOURNEY.md`](./SECURITY_JOURNEY.md).
 
@@ -44,16 +45,18 @@ export PATH="$JAVA_HOME/bin:$PATH"
 mvn test
 ```
 
-### 2. Run Locally (Spring Boot on `127.0.0.1:8080`)
+### 2. Run Locally & Open the Interactive Security Lab
 ```bash
 mvn spring-boot:run
 ```
+Then open **`http://127.0.0.1:8080/`** in your browser to use the **Live Defense-in-Depth Pipeline**, **Attack Simulator**, and **Post-Quantum X-Ray**!
 
 ### 3. Run Full Stack with Hardened Nginx + Docker
 ```bash
 ./scripts/generate-dev-certs.sh
 docker compose up --build
 ```
+Then open **`https://localhost/`** (accept the local self-signed dev cert).
 
 ### 4. Try the Secured API (curl walkthrough)
 ```bash

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Secured System Design Lab — Spring Boot 4 + Java 25 PQC</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="shield" aria-hidden="true">🛡️</span>
+      <div>
+        <h1>Secured System Design Lab</h1>
+        <p class="subtitle">Spring Boot 4.0.11 &bull; Spring Security 7 &bull; Java 25 LTS Native PQC (ML-KEM-768 &amp; ML-DSA-65)</p>
+      </div>
+    </div>
+    <div class="identity-bar" aria-label="Identity switcher">
+      <span class="identity-label">Active Identity:</span>
+      <button type="button" class="id-btn active" data-user="anonymous">Anonymous</button>
+      <button type="button" class="id-btn" data-user="alice">Alice (USER)</button>
+      <button type="button" class="id-btn" data-user="bob">Bob (USER)</button>
+      <button type="button" class="id-btn" data-user="admin">Admin (ADMIN)</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 1. Defense-in-Depth Live Pipeline -->
+    <section class="card" aria-labelledby="pipeline-heading">
+      <div class="section-head">
+        <h2 id="pipeline-heading">1. Live Defense-in-Depth Request Pipeline</h2>
+        <span id="pipeline-status" class="badge badge-neutral">Idle — Trigger an attack or API call below</span>
+      </div>
+      <div class="pipeline" id="pipeline">
+        <div class="stage" data-stage="nginx">
+          <div class="stage-num">Layer 1</div>
+          <div class="stage-title">Nginx Edge</div>
+          <div class="stage-meta">TLS 1.3 + X25519MLKEM768<br>Rate Limit &bull; HSTS &bull; CSP</div>
+        </div>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <div class="stage" data-stage="auth">
+          <div class="stage-num">Layer 2</div>
+          <div class="stage-title">Spring Security 7</div>
+          <div class="stage-meta">RS256 JWT &bull; RBAC<br>Deny-by-Default</div>
+        </div>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <div class="stage" data-stage="validation">
+          <div class="stage-num">Layer 3</div>
+          <div class="stage-title">DTO &amp; Validation</div>
+          <div class="stage-meta">Record DTOs &bull; @Valid<br>No Mass Assignment</div>
+        </div>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <div class="stage" data-stage="ownership">
+          <div class="stage-num">Layer 4</div>
+          <div class="stage-title">BOLA / Ownership</div>
+          <div class="stage-meta">findByIdAndOwner()<br>Parameterized JPA</div>
+        </div>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <div class="stage" data-stage="pqc">
+          <div class="stage-num">Layer 5</div>
+          <div class="stage-title">Java 25 PQC</div>
+          <div class="stage-meta">ML-KEM-768 + AES-GCM<br>ML-DSA-65 Signatures</div>
+        </div>
+        <div class="arrow" aria-hidden="true">&rarr;</div>
+        <div class="stage" data-stage="db">
+          <div class="stage-num">Layer 6</div>
+          <div class="stage-title">Database</div>
+          <div class="stage-meta">Ciphertext Only<br>Zero Plaintext Secrets</div>
+        </div>
+      </div>
+
+      <details class="jwt-drawer" id="jwt-drawer">
+        <summary>Inspect Active RS256 JWT Claims</summary>
+        <pre id="jwt-claims" class="code-box">Not authenticated (no Bearer token).</pre>
+      </details>
+    </section>
+
+    <!-- 2. Red Team Attack Simulator + Live HTTP Inspector -->
+    <div class="grid-2">
+      <section class="card" aria-labelledby="attack-heading">
+        <h2 id="attack-heading">2. Live Attack Simulator (Red Team vs. Blue Team)</h2>
+        <p class="muted">Click any exploit below to fire a real HTTP request at the live Spring Boot 4 backend and watch which defense layer stops it.</p>
+
+        <div class="attack-list">
+          <button type="button" class="attack-btn" data-attack="unauth">
+            <span class="attack-name">1. Unauthenticated Secret Dump</span>
+            <span class="attack-desc">GET /api/notes without Bearer JWT &rarr; expects 401</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="sqli">
+            <span class="attack-name">2. SQL Injection (OWASP A03)</span>
+            <span class="attack-desc">GET /api/notes/search?q=' OR '1'='1 &rarr; parameterized JPA returns 0 rows</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="mass-assignment">
+            <span class="attack-name">3. Mass Assignment (OWASP API3)</span>
+            <span class="attack-desc">POST /api/notes with {"owner":"admin","adminOnly":true} &rarr; stripped by DTO</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="bola">
+            <span class="attack-name">4. BOLA / IDOR Theft (OWASP API1)</span>
+            <span class="attack-desc">Alice attempts GET /api/notes/2 (Bob's note) &rarr; blocked with 404</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="rbac">
+            <span class="attack-name">5. Privilege Escalation (OWASP API5)</span>
+            <span class="attack-desc">USER calls GET /api/admin/notes &rarr; blocked with 403 Forbidden</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="validation">
+            <span class="attack-name">6. Malformed Payload &amp; Error Probing</span>
+            <span class="attack-desc">POST invalid title/content &rarr; 400 RFC 7807 ProblemDetail (no stack trace)</span>
+          </button>
+
+          <button type="button" class="attack-btn" data-attack="actuator">
+            <span class="attack-name">7. Actuator Secret Recon</span>
+            <span class="attack-desc">GET /actuator/env &rarr; disabled &amp; blocked (only /actuator/health is up)</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="inspector-heading">
+        <div class="section-head">
+          <h2 id="inspector-heading">Live HTTP &amp; Defense Inspector</h2>
+          <span id="http-status-badge" class="badge badge-neutral">No request yet</span>
+        </div>
+
+        <div id="defense-reasoning" class="reasoning-box">
+          Select an attack or create a note to see the exact threat explanation and HTTP wire trace.
+        </div>
+
+        <h3 class="mini-head">Request Sent</h3>
+        <pre id="http-request" class="code-box">—</pre>
+
+        <h3 class="mini-head">Response Received</h3>
+        <pre id="http-response" class="code-box">—</pre>
+      </section>
+    </div>
+
+    <!-- 3. Encrypted Vault + Post-Quantum X-Ray -->
+    <div class="grid-2">
+      <section class="card" aria-labelledby="vault-heading">
+        <div class="section-head">
+          <h2 id="vault-heading">3. Encrypted Vault (Java 25 PQC)</h2>
+          <button type="button" id="refresh-notes-btn" class="btn-secondary">Refresh My Notes</button>
+        </div>
+
+        <form id="create-note-form" class="vault-form" novalidate>
+          <div class="field">
+            <label for="note-title">Note Title</label>
+            <span id="title-hint" class="hint">3–120 characters; letters, numbers, spaces, ., _, - only</span>
+            <input
+              id="note-title"
+              name="title"
+              type="text"
+              required
+              minlength="3"
+              maxlength="120"
+              pattern="^[A-Za-z0-9 ._\\-]+$"
+              placeholder="e.g. Prod API Key"
+              aria-describedby="title-hint"
+              data-error="title-error"
+            >
+            <div id="title-error" class="error-msg">Error: Enter 3–120 alphanumeric characters (spaces, ., _, - allowed).</div>
+          </div>
+
+          <div class="field">
+            <label for="note-secret">Secret Content (will be encrypted with ML-KEM-768 + AES-256-GCM)</label>
+            <span id="secret-hint" class="hint">Required, up to 2000 characters</span>
+            <input
+              id="note-secret"
+              name="secretContent"
+              type="text"
+              required
+              maxlength="2000"
+              placeholder="e.g. sk-live-quantum-safe-2026"
+              aria-describedby="secret-hint"
+              data-error="secret-error"
+            >
+            <div id="secret-error" class="error-msg">Error: Secret content is required (max 2000 characters).</div>
+          </div>
+
+          <button type="submit" class="btn-primary">Encrypt &amp; Store Secret</button>
+        </form>
+
+        <div id="notes-list" class="notes-list">
+          <p class="muted">Sign in as Alice, Bob, or Admin to view your encrypted notes.</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="xray-heading">
+        <div class="section-head">
+          <h2 id="xray-heading">4. Post-Quantum X-Ray (Plaintext vs. DB Ciphertext)</h2>
+          <span class="badge badge-pqc">FIPS 203 &amp; FIPS 204</span>
+        </div>
+        <p class="muted">Click <strong>PQC X-Ray</strong> on any note to compare what the authorized owner receives vs. what an attacker dumping the database sees.</p>
+
+        <div id="xray-content" class="xray-empty">
+          No note selected yet.
+        </div>
+
+        <div id="xray-actions" class="xray-actions hidden">
+          <button type="button" id="verify-sig-btn" class="btn-primary">Verify ML-DSA-65 Signature</button>
+          <button type="button" id="tamper-sig-btn" class="btn-danger">Simulate 1-Byte DB Tamper &amp; Verify</button>
+        </div>
+        <div id="verify-result" class="reasoning-box hidden"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
