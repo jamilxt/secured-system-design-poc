@@ -31,6 +31,7 @@ Inspect any stage with `git show <commit>` or `git checkout <commit>`:
 | **5** | `security(pqc): add Java 25 native ML-KEM-768, ML-DSA-65, and hybrid PQC TLS 1.3` | Post-Quantum Cryptography Layer | "Harvest Now, Decrypt Later" (HNDL) quantum decryption, quantum signature forgery, silent DB tampering |
 | **6** | `docs: add architecture guide and attack-vs-defense security walkthrough` | Documentation | Complete reasoning, exploit payloads, and verification guide |
 | **7** | `feat(ui): add interactive Security Lab & Post-Quantum X-Ray dashboard` | Interactive Visualization | Live defense-in-depth pipeline, 1-click Red Team attack simulator, and ML-KEM/ML-DSA X-Ray inspector |
+| **8** | `fix(...)` commits following the UI redesign | Review follow-up | Nginx startup with hybrid PQC TLS, 4xx instead of 500 for bad input, signatures covering every column, tampered rows flagged in lists, simulator verdicts based on real responses |
 
 For the full **why we did each control + how each vulnerability is attacked**, see [`SECURITY_JOURNEY.md`](./SECURITY_JOURNEY.md).
 
