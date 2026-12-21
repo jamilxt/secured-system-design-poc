@@ -1,34 +1,56 @@
 package com.example.vault.controller;
 
 import com.example.vault.security.JwtKeyConfig;
+import com.example.vault.security.RefreshTokenService;
+import com.example.vault.security.TokenRevocationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 
+/**
+ * Handles JWT issuance, refresh token rotation with reuse detection, and immediate logout revocation.
+ */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
+    private static final long ACCESS_TOKEN_TTL_SECONDS = 900; // 15-minute short-lived access token
+    private static final String FAMILY_CLAIM = "fam";
+
     private final AuthenticationManager authenticationManager;
     private final JwtEncoder jwtEncoder;
+    private final RefreshTokenService refreshTokenService;
+    private final TokenRevocationService tokenRevocationService;
 
-    public AuthController(AuthenticationManager authenticationManager, JwtEncoder jwtEncoder) {
+    public AuthController(
+            AuthenticationManager authenticationManager,
+            JwtEncoder jwtEncoder,
+            RefreshTokenService refreshTokenService,
+            TokenRevocationService tokenRevocationService
+    ) {
         this.authenticationManager = authenticationManager;
         this.jwtEncoder = jwtEncoder;
+        this.refreshTokenService = refreshTokenService;
+        this.tokenRevocationService = tokenRevocationService;
     }
 
     public record LoginRequest(
@@ -36,7 +58,17 @@ public class AuthController {
             @NotBlank String password
     ) {}
 
-    public record TokenResponse(String accessToken, String tokenType, long expiresInSeconds) {}
+    public record RefreshRequest(
+            @NotBlank String refreshToken
+    ) {}
+
+    public record TokenResponse(
+            String accessToken,
+            String refreshToken,
+            String tokenType,
+            long expiresInSeconds,
+            long refreshExpiresInSeconds
+    ) {}
 
     @PostMapping("/token")
     public TokenResponse issueToken(@Valid @RequestBody LoginRequest request) {
@@ -44,22 +76,66 @@ public class AuthController {
                 new UsernamePasswordAuthenticationToken(request.username(), request.password())
         );
 
-        Instant now = Instant.now();
-        long ttlSeconds = 900; // Short-lived 15-minute access token limits blast radius if leaked
         List<String> roles = auth.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .map(r -> r.replaceFirst("^ROLE_", ""))
                 .toList();
 
+        RefreshTokenService.IssuedRefreshToken refresh = refreshTokenService.issueFamily(auth.getName(), roles);
+        String accessToken = encodeAccessToken(auth.getName(), roles, refresh.familyId());
+        return new TokenResponse(
+                accessToken,
+                refresh.rawToken(),
+                "Bearer",
+                ACCESS_TOKEN_TTL_SECONDS,
+                refresh.expiresInSeconds()
+        );
+    }
+
+    /**
+     * Rotates a valid refresh token for a fresh access token + new refresh token.
+     * Replaying an already-rotated refresh token revokes the entire token family.
+     */
+    @PostMapping("/refresh")
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        RefreshTokenService.RotationResult rotated = refreshTokenService.rotate(request.refreshToken());
+        RefreshTokenService.IssuedRefreshToken nextRefresh = rotated.refreshToken();
+        String accessToken = encodeAccessToken(rotated.username(), rotated.roles(), nextRefresh.familyId());
+        return new TokenResponse(
+                accessToken,
+                nextRefresh.rawToken(),
+                "Bearer",
+                ACCESS_TOKEN_TTL_SECONDS,
+                nextRefresh.expiresInSeconds()
+        );
+    }
+
+    /**
+     * Immediately revokes the caller's current access token ({@code jti}) and its refresh-token family.
+     */
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@AuthenticationPrincipal Jwt jwt) {
+        tokenRevocationService.revoke(jwt.getId(), jwt.getExpiresAt());
+        String familyId = jwt.getClaimAsString(FAMILY_CLAIM);
+        if (familyId != null && !familyId.isBlank()) {
+            refreshTokenService.revokeFamily(familyId);
+        } else {
+            refreshTokenService.revokeAllForUser(jwt.getSubject());
+        }
+    }
+
+    private String encodeAccessToken(String subject, List<String> roles, String familyId) {
+        Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
+                .id(UUID.randomUUID().toString()) // Unique jti enables per-token revocation on logout
                 .issuer(JwtKeyConfig.ISSUER)
                 .issuedAt(now)
-                .expiresAt(now.plus(ttlSeconds, ChronoUnit.SECONDS))
-                .subject(auth.getName())
+                .expiresAt(now.plus(ACCESS_TOKEN_TTL_SECONDS, ChronoUnit.SECONDS))
+                .subject(subject)
                 .claim("roles", roles)
+                .claim(FAMILY_CLAIM, familyId)
                 .build();
-
-        String token = jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
-        return new TokenResponse(token, "Bearer", ttlSeconds);
+        return jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
     }
 }
