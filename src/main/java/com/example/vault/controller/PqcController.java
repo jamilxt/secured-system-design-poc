@@ -6,6 +6,7 @@ import com.example.vault.pqc.PqcCryptoService;
 import com.example.vault.repository.VaultNoteRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -61,8 +62,16 @@ public class PqcController {
     }
 
     @GetMapping("/inspect/{id}")
-    public PqcInspectResponse inspectEncryptedRow(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
-        VaultNote note = repository.findByIdAndOwner(id, jwt.getSubject())
+    public PqcInspectResponse inspectEncryptedRow(
+            @PathVariable Long id,
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication
+    ) {
+        boolean admin = authentication.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+        VaultNote note = (admin
+                ? repository.findById(id)
+                : repository.findByIdAndOwner(id, jwt.getSubject()))
                 .orElseThrow(() -> new ResourceNotFoundException("Note not found"));
         return new PqcInspectResponse(
                 note.getId(),

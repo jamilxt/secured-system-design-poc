@@ -8,21 +8,23 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#workspace">Skip to lab workspace</a>
+
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <svg class="brand-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg class="brand-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
           <path d="m9 12 2 2 4-4"/>
         </svg>
-        <span class="brand-title">Vault Security Console</span>
-        <span class="pill-meta">Spring Boot 4</span>
-        <span class="pill-meta">Java 25 LTS</span>
-        <span class="pill-meta">ML-KEM-768 &middot; ML-DSA-65</span>
+        <div>
+          <h1 class="brand-title">Vault Security Console</h1>
+          <p class="brand-sub">Watch a request travel through each defense, then inspect what actually landed on disk.</p>
+        </div>
       </div>
 
       <div class="identity-control" role="group" aria-label="Active identity">
-        <span class="control-label">Identity</span>
+        <span class="control-label">Signed in as</span>
         <div class="segmented">
           <button type="button" class="seg-btn active" data-user="anonymous">Anonymous</button>
           <button type="button" class="seg-btn" data-user="alice">Alice</button>
@@ -34,265 +36,278 @@
   </header>
 
   <main class="shell">
-    <!-- Defense-in-Depth Request Pipeline Strip -->
-    <section class="panel pipeline-panel" aria-labelledby="pipeline-heading">
-      <div class="panel-header">
-        <h2 id="pipeline-heading" class="panel-title">Request Defense Pipeline</h2>
-        <span id="pipeline-status" class="status-pill status-idle">Ready</span>
+    <section class="path-panel" aria-labelledby="pipeline-heading">
+      <div class="path-head">
+        <div>
+          <h2 id="pipeline-heading">Request path</h2>
+          <p class="path-lede">Each station is a real control. After an action, the path shows how far the request got and where it stopped.</p>
+        </div>
+        <p id="pipeline-status" class="verdict verdict-idle" role="status">Ready. Choose an identity or fire an exploit.</p>
       </div>
 
-      <ol class="pipeline" id="pipeline">
-        <li class="stage" data-stage="nginx">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">Nginx Edge</span>
-          </div>
-          <div class="stage-sub">TLS 1.3 &middot; X25519MLKEM768 &middot; Rate limit</div>
+      <ol class="request-path" id="pipeline">
+        <li class="station" data-stage="client">
+          <span class="station-index">1</span>
+          <span class="station-name">Client</span>
+          <span class="station-detail">Browser request</span>
         </li>
-        <li class="stage" data-stage="auth">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">Spring Security 7</span>
-          </div>
-          <div class="stage-sub">RS256 JWT &middot; RBAC &middot; Deny-by-default</div>
+        <li class="station" data-stage="nginx">
+          <span class="station-index">2</span>
+          <span class="station-name">Nginx edge</span>
+          <span class="station-detail" id="nginx-detail">TLS, rate limit, /actuator deny</span>
         </li>
-        <li class="stage" data-stage="validation">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">DTO &amp; Validation</span>
-          </div>
-          <div class="stage-sub">Record DTOs &middot; @Valid &middot; RFC 7807</div>
+        <li class="station" data-stage="auth">
+          <span class="station-index">3</span>
+          <span class="station-name">Spring Security</span>
+          <span class="station-detail">JWT, RBAC, deny by default</span>
         </li>
-        <li class="stage" data-stage="ownership">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">BOLA / Ownership</span>
-          </div>
-          <div class="stage-sub">findByIdAndOwner &middot; Parameterized JPA</div>
+        <li class="station" data-stage="validation">
+          <span class="station-index">4</span>
+          <span class="station-name">DTO validation</span>
+          <span class="station-detail">Allow-listed fields only</span>
         </li>
-        <li class="stage" data-stage="pqc">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">Java 25 PQC</span>
-          </div>
-          <div class="stage-sub">ML-KEM-768 + AES-GCM &middot; ML-DSA-65</div>
+        <li class="station" data-stage="ownership">
+          <span class="station-index">5</span>
+          <span class="station-name">Ownership</span>
+          <span class="station-detail">Owner comes from the JWT</span>
         </li>
-        <li class="stage" data-stage="db">
-          <div class="stage-top">
-            <span class="stage-dot" aria-hidden="true"></span>
-            <span class="stage-title">Storage</span>
-          </div>
-          <div class="stage-sub">Ciphertext &amp; signatures only</div>
+        <li class="station" data-stage="pqc">
+          <span class="station-index">6</span>
+          <span class="station-name">Java 25 PQC</span>
+          <span class="station-detail">ML-KEM wrap, ML-DSA sign</span>
+        </li>
+        <li class="station" data-stage="db">
+          <span class="station-index">7</span>
+          <span class="station-name">Storage</span>
+          <span class="station-detail">Ciphertext and signature</span>
         </li>
       </ol>
     </section>
 
-    <!-- Workspace Navigation Tabs -->
-    <nav class="tabs" role="tablist" aria-label="Console views">
-      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="attacks">
-        Attack Simulator
-      </button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="vault">
-        Encrypted Vault &amp; PQC X-Ray
-      </button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="keys">
-        JWT &amp; PQC Public Keys
-      </button>
-    </nav>
+    <div class="tabs">
+      <div class="tablist" role="tablist" aria-label="Console views">
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-attacks" aria-selected="true" aria-controls="tab-attacks" data-tab="attacks">Attack simulator</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-vault" aria-selected="false" aria-controls="tab-vault" data-tab="vault" tabindex="-1">Vault and PQC X-Ray</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-btn-keys" aria-selected="false" aria-controls="tab-keys" data-tab="keys" tabindex="-1">JWT and public keys</button>
+      </div>
+    </div>
 
-    <!-- TAB 1: Attack Simulator + Wire Inspector -->
-    <section class="tab-panel active" id="tab-attacks" role="tabpanel">
-      <div class="split-layout">
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">Live Exploit Scenarios</h2>
-            <span class="muted-small">Fires real requests against the running API</span>
-          </div>
+    <div id="workspace">
+      <section class="tab-panel" id="tab-attacks" role="tabpanel" aria-labelledby="tab-btn-attacks">
+        <div class="split-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Live exploit scenarios</h2>
+              <p class="muted-small">Each button sends a real HTTP request to this running API.</p>
+            </div>
 
-          <div class="attack-list">
-            <button type="button" class="attack-row" data-attack="unauth">
-              <div class="attack-row-top">
+            <div class="attack-list">
+              <button type="button" class="attack-row" data-attack="unauth">
                 <span class="method method-get">GET</span>
-                <span class="attack-title">Unauthenticated Secret Dump</span>
-                <span class="expect-tag">401</span>
-              </div>
-              <div class="attack-path">/api/notes (no Authorization header)</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">Unauthenticated secret dump</span>
+                  <span class="attack-path">/api/notes with no Authorization header</span>
+                </span>
+                <span class="expect-tag">Expect 401</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="sqli">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="sqli">
                 <span class="method method-get">GET</span>
-                <span class="attack-title">SQL Injection (OWASP A03)</span>
-                <span class="expect-tag">0 rows</span>
-              </div>
-              <div class="attack-path">/api/notes/search?q=' OR '1'='1</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">SQL injection</span>
+                  <span class="attack-path">/api/notes/search?q=' OR '1'='1</span>
+                </span>
+                <span class="expect-tag">Expect 0 rows</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="mass-assignment">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="mass-assignment">
                 <span class="method method-post">POST</span>
-                <span class="attack-title">Mass Assignment (OWASP API3)</span>
-                <span class="expect-tag">Stripped</span>
-              </div>
-              <div class="attack-path">/api/notes &rarr; {"owner":"admin","adminOnly":true}</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">Mass assignment</span>
+                  <span class="attack-path">Body tries to set owner=admin and adminOnly=true</span>
+                </span>
+                <span class="expect-tag">Expect stripped</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="bola">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="bola">
                 <span class="method method-get">GET</span>
-                <span class="attack-title">BOLA / IDOR Cross-User Theft (API1)</span>
-                <span class="expect-tag">404</span>
-              </div>
-              <div class="attack-path">Alice requests /api/notes/2 (Bob's secret)</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">BOLA / IDOR cross-user read</span>
+                  <span class="attack-path" id="bola-path">Alice requests another user's note id</span>
+                </span>
+                <span class="expect-tag">Expect 404</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="rbac">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="rbac">
                 <span class="method method-get">GET</span>
-                <span class="attack-title">Privilege Escalation (OWASP API5)</span>
-                <span class="expect-tag">403</span>
-              </div>
-              <div class="attack-path">USER role requests /api/admin/notes</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">Privilege escalation</span>
+                  <span class="attack-path">USER role calls /api/admin/notes</span>
+                </span>
+                <span class="expect-tag">Expect 403</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="validation">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="validation">
                 <span class="method method-post">POST</span>
-                <span class="attack-title">Malformed Input &amp; Stack-Trace Probe</span>
-                <span class="expect-tag">400</span>
-              </div>
-              <div class="attack-path">/api/notes &rarr; {"title":"x","secretContent":""}</div>
-            </button>
+                <span class="attack-copy">
+                  <span class="attack-title">Malformed input probe</span>
+                  <span class="attack-path">Short title and empty secret</span>
+                </span>
+                <span class="expect-tag">Expect 400</span>
+              </button>
 
-            <button type="button" class="attack-row" data-attack="actuator">
-              <div class="attack-row-top">
+              <button type="button" class="attack-row" data-attack="actuator">
                 <span class="method method-get">GET</span>
-                <span class="attack-title">Actuator Environment Recon</span>
-                <span class="expect-tag">401 / 404</span>
+                <span class="attack-copy">
+                  <span class="attack-title">Actuator environment recon</span>
+                  <span class="attack-path">/actuator/env</span>
+                </span>
+                <span class="expect-tag">Expect 401 / 404</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="panel inspector">
+            <div class="panel-header">
+              <h2 class="panel-title">What the defense did</h2>
+              <span id="http-status-badge" class="status-pill status-idle">Idle</span>
+            </div>
+
+            <div class="verdict-board" id="verdict-board">
+              <div>
+                <p class="verdict-kicker">Outcome</p>
+                <p id="verdict-outcome" class="verdict-outcome">No request yet</p>
               </div>
-              <div class="attack-path">/actuator/env (disabled; only /health exposed)</div>
-            </button>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">HTTP Wire Inspector</h2>
-            <span id="http-status-badge" class="status-pill status-idle">Idle</span>
-          </div>
-
-          <div id="defense-reasoning" class="callout callout-neutral">
-            Select an exploit on the left to execute it against the live backend and inspect the exact defense reasoning and HTTP payload.
-          </div>
-
-          <div class="code-group">
-            <div class="code-label">Request</div>
-            <pre id="http-request" class="code-block">No request sent yet.</pre>
-          </div>
-
-          <div class="code-group">
-            <div class="code-label">Response</div>
-            <pre id="http-response" class="code-block">—</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: Encrypted Vault & PQC X-Ray -->
-    <section class="tab-panel" id="tab-vault" role="tabpanel">
-      <div class="split-layout">
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">Encrypted Vault</h2>
-            <button type="button" id="refresh-notes-btn" class="btn btn-ghost">Refresh</button>
-          </div>
-
-          <form id="create-note-form" class="vault-form" novalidate>
-            <div class="field">
-              <label for="note-title">Title</label>
-              <span id="title-hint" class="field-hint">3–120 characters; letters, numbers, spaces, ., _, -</span>
-              <input
-                id="note-title"
-                name="title"
-                type="text"
-                required
-                minlength="3"
-                maxlength="120"
-                pattern="^[A-Za-z0-9 ._\\-]+$"
-                placeholder="e.g. Stripe Production Key"
-                aria-describedby="title-hint"
-                data-error="title-error"
-              >
-              <div id="title-error" class="field-error">Error: Use 3–120 alphanumeric characters (spaces, ., _, - allowed).</div>
+              <dl class="verdict-meta">
+                <div>
+                  <dt>Expected</dt>
+                  <dd id="verdict-expected">—</dd>
+                </div>
+                <div>
+                  <dt>Actual</dt>
+                  <dd id="verdict-actual">—</dd>
+                </div>
+                <div>
+                  <dt>Stopped at</dt>
+                  <dd id="verdict-layer">—</dd>
+                </div>
+              </dl>
             </div>
 
-            <div class="field">
-              <label for="note-secret">Secret Value</label>
-              <span id="secret-hint" class="field-hint">Encrypted at rest with ML-KEM-768 + AES-256-GCM and signed with ML-DSA-65</span>
-              <input
-                id="note-secret"
-                name="secretContent"
-                type="text"
-                required
-                maxlength="2000"
-                placeholder="e.g. sk_live_quantum_safe_2026"
-                aria-describedby="secret-hint"
-                data-error="secret-error"
-              >
-              <div id="secret-error" class="field-error">Error: Secret value is required (max 2000 characters).</div>
+            <div id="defense-reasoning" class="callout callout-neutral">
+              Select an exploit to run it and see the exact defense, status code, and payload.
             </div>
 
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Encrypt &amp; Save</button>
+            <div class="http-pair">
+              <div class="code-group">
+                <div class="code-label">Request</div>
+                <pre id="http-request" class="code-block">No request sent yet.</pre>
+              </div>
+              <div class="code-group">
+                <div class="code-label">Response</div>
+                <pre id="http-response" class="code-block">—</pre>
+              </div>
             </div>
-          </form>
-
-          <div id="notes-list" class="notes-list">
-            <p class="empty-state">Select Alice, Bob, or Admin in the top bar to view encrypted notes.</p>
           </div>
         </div>
+      </section>
 
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">Post-Quantum X-Ray</h2>
-            <span class="status-pill status-info">FIPS 203 &amp; FIPS 204</span>
+      <section class="tab-panel" id="tab-vault" role="tabpanel" aria-labelledby="tab-btn-vault" hidden>
+        <div class="split-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Encrypted vault</h2>
+              <button type="button" id="refresh-notes-btn" class="btn btn-ghost">Refresh notes</button>
+            </div>
+
+            <form id="create-note-form" class="vault-form" novalidate>
+              <div class="field">
+                <label for="note-title">Title</label>
+                <span id="title-hint" class="field-hint">3–120 characters; letters, numbers, spaces, ., _, -</span>
+                <input
+                  id="note-title"
+                  name="title"
+                  type="text"
+                  required
+                  minlength="3"
+                  maxlength="120"
+                  pattern="^[A-Za-z0-9 ._\\-]+$"
+                  placeholder="Stripe production key"
+                  aria-describedby="title-hint"
+                >
+                <div id="title-error" class="field-error">Use 3–120 alphanumeric characters. Spaces, ., _, and - are allowed.</div>
+              </div>
+
+              <div class="field">
+                <label for="note-secret">Secret value</label>
+                <span id="secret-hint" class="field-hint">Stored as ML-KEM-768 + AES-256-GCM ciphertext, then signed with ML-DSA-65.</span>
+                <input
+                  id="note-secret"
+                  name="secretContent"
+                  type="text"
+                  required
+                  maxlength="2000"
+                  placeholder="sk_live_quantum_safe_2026"
+                  aria-describedby="secret-hint"
+                >
+                <div id="secret-error" class="field-error">Secret value is required and must be at most 2000 characters.</div>
+              </div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Encrypt and save</button>
+              </div>
+            </form>
+
+            <div id="notes-list" class="notes-list">
+              <p class="empty-state">Sign in as Alice, Bob, or Admin to view notes. Secrets are decrypted only for the authorized caller.</p>
+            </div>
           </div>
 
-          <div id="xray-content" class="empty-state">
-            Click <strong>Inspect PQC</strong> on any note to compare the decrypted owner view against the raw ciphertext stored in the database.
-          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Post-quantum X-Ray</h2>
+              <span class="status-pill status-info">FIPS 203 and FIPS 204</span>
+            </div>
 
-          <div id="xray-actions" class="xray-actions hidden">
-            <button type="button" id="verify-sig-btn" class="btn btn-primary">Verify ML-DSA-65 Signature</button>
-            <button type="button" id="tamper-sig-btn" class="btn btn-danger">Simulate 1-Byte DB Tamper</button>
+            <div id="xray-content" class="empty-state">
+              Choose Inspect PQC on a note to compare the owner’s plaintext view with the ciphertext, IV, KEM blob, and signature stored in the database.
+            </div>
+
+            <div id="xray-actions" class="xray-actions hidden">
+              <button type="button" id="verify-sig-btn" class="btn btn-primary">Verify ML-DSA-65 signature</button>
+              <button type="button" id="tamper-sig-btn" class="btn btn-danger">Simulate 1-byte DB tamper</button>
+            </div>
+            <div id="verify-result" class="callout hidden" role="status"></div>
           </div>
-          <div id="verify-result" class="callout hidden"></div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- TAB 3: JWT & PQC Public Keys -->
-    <section class="tab-panel" id="tab-keys" role="tabpanel">
-      <div class="split-layout">
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">Active RS256 JWT Claims</h2>
-            <span id="jwt-user-badge" class="status-pill status-idle">Anonymous</span>
-          </div>
-          <p class="muted-small">Short-lived 15-minute access token issued by <code>POST /api/auth/token</code> and verified by Spring Security 7 OAuth2 Resource Server.</p>
-          <pre id="jwt-claims" class="code-block">Not authenticated (no Bearer token).</pre>
-        </div>
+      <section class="tab-panel" id="tab-keys" role="tabpanel" aria-labelledby="tab-btn-keys" hidden>
+        <div class="split-layout">
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Active RS256 JWT</h2>
+              <span id="jwt-user-badge" class="status-pill status-idle">Anonymous</span>
+            </div>
+            <p class="muted-small">Issued by <code>POST /api/auth/token</code>, 15-minute lifetime, verified by Spring Security 7.</p>
 
-        <div class="panel">
-          <div class="panel-header">
-            <h2 class="panel-title">Server Post-Quantum Public Keys</h2>
-            <button type="button" id="load-keys-btn" class="btn btn-ghost">Fetch Keys</button>
+            <dl id="jwt-claims" class="claim-list">
+              <div><dt>Status</dt><dd>Not authenticated</dd></div>
+            </dl>
+            <div id="jwt-visual" class="jwt-visual empty-state">Sign in to split the token into header, payload, and signature.</div>
           </div>
-          <p class="muted-small">Generated natively by Java 25 LTS (<code>KeyPairGenerator.getInstance("ML-KEM")</code> &amp; <code>"ML-DSA"</code>) with zero external crypto dependencies.</p>
-          <pre id="pqc-keys" class="code-block">Authenticate as any user and click "Fetch Keys" to inspect live ML-KEM-768 and ML-DSA-65 public keys.</pre>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2 class="panel-title">Server post-quantum public keys</h2>
+              <button type="button" id="load-keys-btn" class="btn btn-ghost">Fetch keys</button>
+            </div>
+            <p class="muted-small">Generated natively by Java 25 with <code>KeyPairGenerator</code>. These are public keys only.</p>
+            <div id="pqc-keys" class="key-stack empty-state">Sign in and fetch keys to see algorithm, byte length, and a fingerprint of each public key.</div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
 </body>
 </html>
