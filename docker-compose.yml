@@ -28,7 +28,8 @@ services:
           memory: 512M
 
   nginx:
-    image: nginx:1.27-alpine
+    # 1.28+ ships OpenSSL 3.5, required for X25519MLKEM768 (1.27 has 3.3 and refuses to start)
+    image: nginx:1.28-alpine
     ports:
       - "80:80"
       - "443:443"

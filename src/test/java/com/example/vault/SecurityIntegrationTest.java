@@ -128,6 +128,40 @@ class SecurityIntegrationTest {
     }
 
     @Test
+    void clientMistakesReturn4xxInsteadOf500() throws Exception {
+        String bearer = "Bearer " + login("alice", "AliceStrongPass!2026");
+
+        mockMvc.perform(post("/api/auth/token").contentType(MediaType.APPLICATION_JSON).content("{bad"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/notes").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON).content("{bad"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/notes/abc").header("Authorization", bearer))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/notes/search").header("Authorization", bearer))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/notes/search").param("q", "a".repeat(101)).header("Authorization", bearer))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/notes").header("Authorization", bearer))
+                .andExpect(status().isMethodNotAllowed());
+        mockMvc.perform(post("/api/notes").header("Authorization", bearer)
+                        .contentType(MediaType.TEXT_PLAIN).content("hi"))
+                .andExpect(status().isUnsupportedMediaType());
+
+        // Field errors and the generic 404 body keep their existing shape
+        mockMvc.perform(post("/api/notes").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"title":"x","secretContent":""}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors").isNotEmpty());
+        mockMvc.perform(get("/no-such-page").header("Authorization", bearer))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail").value("Requested resource was not found"));
+    }
+
+    @Test
     void actuatorHealthIsPublicWithoutDetailsAndEnvIsBlocked() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())

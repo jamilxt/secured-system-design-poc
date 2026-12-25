@@ -37,8 +37,24 @@ Inspect any stage with `git show <commit>` or `git checkout <commit>`:
 | **11** | `security(api): add Idempotency-Key replay protection on write endpoints` | Write Safety Layer | Duplicate side effects from network retries or replayed `POST` requests |
 | **12** | `security(ssrf): add hardened outbound URL validator and webhook registration (OWASP API7)` | Outbound Egress Layer | SSRF to cloud metadata (`169.254.169.254`), RFC 1918/IPv6 ULA networks, DNS rebinding |
 | **13** | `security(ops): add PII/secret log scrubbing, CRLF neutralization, and supply-chain CI scanning` | Observability & Supply Chain | Secret/JWT leakage in logs, CRLF log injection (CWE-117), unpatched CVEs (Trivy + SBOM + Dependabot) |
+| **14** | `fix(...)` commits following the UI redesign | Review follow-up | Nginx startup with hybrid PQC TLS, 4xx instead of 500 for bad input, signatures covering every column, tampered rows flagged in lists, simulator verdicts based on real responses |
 
 For the full **why we did each control + how each vulnerability is attacked**, see [`SECURITY_JOURNEY.md`](./SECURITY_JOURNEY.md).
+
+---
+
+## Attack Lab: watch every attack hit a broken and a fixed version
+
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=lab
+```
+
+Open **`http://127.0.0.1:8080/lab/index.html`**. Each of the 15 attacks is sent for real, first to a deliberately
+broken endpoint and then to the secured API. Press `1` to attack the broken version, `2` to attack the fixed one, and
+the arrow keys to move between attacks. The scorecard runs them all.
+
+The broken code exists only with the `lab` profile, uses its own fake database, and refuses to start unless the app
+listens on `127.0.0.1`. Never enable this profile on a server.
 
 ---
 

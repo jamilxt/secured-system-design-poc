@@ -73,11 +73,11 @@ This document explains **how each vulnerability in Commit 1 could be exploited**
 * **How it's attacked:** Classical public-key crypto (RSA, ECDH/X25519) will be broken by Shor's algorithm once a Cryptographically Relevant Quantum Computer (CRQC) arrives. Adversaries can record encrypted TLS traffic or steal encrypted DB backups *today* and decrypt them *later*.
 * **Why our fix works (Zero Third-Party Crypto Libraries):**
   * **At Rest (`PqcCryptoService`):** Uses Java 25 native **ML-KEM-768 (NIST FIPS 203 / JEP 496)** to encapsulate a fresh 256-bit shared key per secret, then encrypts the secret with **AES-256-GCM** (random 96-bit IV, 128-bit auth tag). Both ML-KEM-768 and AES-256 are quantum-resistant.
-  * **In Transit (`nginx.conf` & `Dockerfile`):** Enables **Hybrid Post-Quantum TLS 1.3 (`X25519MLKEM768`)** combining classical `X25519` + `ML-KEM-768`. An attacker must break *both* to compromise the session.
+  * **In Transit (`nginx.conf`):** Enables **Hybrid Post-Quantum TLS 1.3 (`X25519MLKEM768`)** combining classical `X25519` + `ML-KEM-768`. An attacker must break *both* to compromise the session. This covers client-to-Nginx traffic only: JDK 25 has native ML-KEM, but its TLS stack does not offer the hybrid group, so outbound TLS calls from the app would still use classical key exchange.
 
 ### 11. Quantum Signature Forgery & Silent Database Tampering
 * **How it's attacked:** A future quantum computer can forge RSA/ECDSA signatures. Additionally, an attacker who gains direct DB write access could modify a stored record or swap ciphertexts between rows.
-* **Why our fix works:** Every note's canonical payload (`owner|title|kemCiphertext|iv|ciphertext`) is signed with Java 25 native **ML-DSA-65 (NIST FIPS 204 / JEP 497)** and verified on every read. Any single-byte tampering causes immediate verification failure.
+* **Why our fix works:** Every note's canonical payload (`id|owner|title|adminOnly|createdAt|kemCiphertext|iv|ciphertext`, i.e. every column except the signature) is signed with Java 25 native **ML-DSA-65 (NIST FIPS 204 / JEP 497)** and verified on every read. Any single-byte tampering causes immediate verification failure: reading that note is refused, and lists return it with `integrityVerified: false` and no secret, so one bad row cannot hide the rest.
 
 ---
 

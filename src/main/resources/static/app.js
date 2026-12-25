@@ -265,7 +265,15 @@ async function callApi(method, url, { body = null, token = activeToken, record =
   return { status: res.status, ok: res.ok, data: parsed };
 }
 
-function showVerdict({ outcome, expected, actual, layer, reasoning, blocked }) {
+// The verdict follows what the server really returned, so a broken defense is reported as broken.
+function showVerdict({ defended, outcome, expected, actual, layer, reasoning, blocked }) {
+  if (!defended) {
+    outcome = "Not defended";
+    layer = "Not stopped";
+    reasoning = `Expected ${expected}, but the server returned ${actual}. See the response below.`;
+    blocked = true;
+    setPath({ summary: "The defense did not behave as expected.", tone: "block" });
+  }
   document.getElementById("verdict-outcome").textContent = outcome;
   document.getElementById("verdict-expected").textContent = expected;
   document.getElementById("verdict-actual").textContent = actual;
@@ -281,6 +289,18 @@ async function ensureSignedIn(user = "alice") {
 }
 
 async function findForeignNoteId() {
+  // A note that really exists and belongs to Bob, so a 404 proves the ownership check.
+  const login = await fetch("/api/auth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "bob", password: DEMO_PASSWORDS.bob }),
+  });
+  if (login.ok) {
+    const { accessToken } = await login.json();
+    const res = await fetch("/api/notes", { headers: { Authorization: `Bearer ${accessToken}` } });
+    const notes = res.ok ? await res.json() : [];
+    if (notes.length) return notes[0].id;
+  }
   const mineRes = await fetch("/api/notes", {
     headers: { Authorization: `Bearer ${activeToken}` },
   });
@@ -302,6 +322,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("client", "auth");
       setPath({ ...path, summary: "Stopped at Spring Security. No JWT, so the dump never reached the vault.", tone: "block" });
       showVerdict({
+        defended: res.status === 401,
         outcome: "Blocked",
         expected: "401",
         actual: String(res.status),
@@ -318,6 +339,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("db");
       setPath({ ...path, summary: `SQL injection treated as a literal search string. ${rows} row(s) returned.`, tone: "pass" });
       showVerdict({
+        defended: res.status === 200 && Array.isArray(res.data) && rows === 0,
         outcome: "Neutralized",
         expected: "0 rows",
         actual: `${rows} rows, HTTP ${res.status}`,
@@ -340,6 +362,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("db");
       setPath({ ...path, summary: "Mass assignment stripped. Note stored under Alice, not admin.", tone: "pass" });
       showVerdict({
+        defended: res.status === 201 && res.data?.owner === "alice",
         outcome: "Neutralized",
         expected: "owner=alice",
         actual: res.data?.owner ? `owner=${res.data.owner}, HTTP ${res.status}` : `HTTP ${res.status}`,
@@ -358,6 +381,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("validation", "ownership");
       setPath({ ...path, summary: `Stopped at ownership. Alice cannot read note ${foreignId}.`, tone: "block" });
       showVerdict({
+        defended: res.status === 404,
         outcome: "Blocked",
         expected: "404",
         actual: String(res.status),
@@ -373,6 +397,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("client", "auth");
       setPath({ ...path, summary: "Stopped at Spring Security RBAC. USER cannot open the admin audit route.", tone: "block" });
       showVerdict({
+        defended: res.status === 403,
         outcome: "Blocked",
         expected: "403",
         actual: String(res.status),
@@ -390,6 +415,7 @@ async function runAttack(type, rowEl) {
       const path = pathThrough("auth", "validation");
       setPath({ ...path, summary: "Stopped at DTO validation. The body never reached persistence.", tone: "block" });
       showVerdict({
+        defended: res.status === 400,
         outcome: "Blocked",
         expected: "400",
         actual: String(res.status),
@@ -411,6 +437,7 @@ async function runAttack(type, rowEl) {
         tone: "block",
       });
       showVerdict({
+        defended: res.status === 401 || res.status === 404,
         outcome: "Blocked",
         expected: "401 or 404",
         actual: String(res.status),
@@ -454,6 +481,10 @@ async function loadMyNotes() {
     const metaEl = document.createElement("div");
     metaEl.className = "note-meta";
     metaEl.textContent = `Owner ${note.owner} · ${note.pqcProtection}`;
+
+    if (note.integrityVerified === false) {
+      note.secretContent = "Integrity check failed: this row was changed outside the application. Secret withheld.";
+    }
 
     const secretRow = document.createElement("div");
     secretRow.className = "secret-row";

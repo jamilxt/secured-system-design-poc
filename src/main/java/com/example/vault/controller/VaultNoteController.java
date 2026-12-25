@@ -9,6 +9,7 @@ import com.example.vault.pqc.PqcCryptoService;
 import com.example.vault.repository.VaultNoteRepository;
 import com.example.vault.security.IdempotencyService;
 import com.example.vault.security.TotpService;
+import com.example.vault.service.VaultNoteService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -17,6 +18,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -39,6 +42,8 @@ import java.util.List;
 @Validated
 public class VaultNoteController {
 
+    private static final Logger log = LoggerFactory.getLogger(VaultNoteController.class);
+
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 50;
 
@@ -46,17 +51,20 @@ public class VaultNoteController {
     private final PqcCryptoService pqc;
     private final TotpService totpService;
     private final IdempotencyService idempotencyService;
+    private final VaultNoteService notes;
 
     public VaultNoteController(
             VaultNoteRepository repository,
             PqcCryptoService pqc,
             TotpService totpService,
-            IdempotencyService idempotencyService
+            IdempotencyService idempotencyService,
+            VaultNoteService notes
     ) {
         this.repository = repository;
         this.pqc = pqc;
         this.totpService = totpService;
         this.idempotencyService = idempotencyService;
+        this.notes = notes;
     }
 
     @GetMapping("/notes")
@@ -106,18 +114,7 @@ public class VaultNoteController {
     }
 
     private NoteResponse persistEncryptedNote(CreateNoteRequest request, String owner) {
-        PqcCryptoService.EncryptedEnvelope env = pqc.encrypt(request.secretContent());
-        VaultNote note = new VaultNote(
-                owner,
-                request.title(),
-                env.ciphertext(),
-                env.kemCiphertext(),
-                env.iv(),
-                null,
-                false
-        );
-        note.setPqcSignature(pqc.sign(note.integrityPayload()));
-        VaultNote saved = repository.save(note);
+        VaultNote saved = notes.create(owner, request.title(), request.secretContent(), false);
         return NoteResponse.from(saved, request.secretContent());
     }
 
@@ -145,7 +142,7 @@ public class VaultNoteController {
         }
         Pageable bounded = PageRequest.of(0, MAX_PAGE_SIZE, Sort.by(Sort.Direction.ASC, "id"));
         return repository.findByOwner(jwt.getSubject(), bounded).stream()
-                .map(this::verifyAndDecrypt)
+                .map(this::toListEntry)
                 .toList();
     }
 
@@ -178,7 +175,7 @@ public class VaultNoteController {
 
     private ResponseEntity<List<NoteResponse>> pagedResponse(Page<VaultNote> slice) {
         List<NoteResponse> items = slice.getContent().stream()
-                .map(this::verifyAndDecrypt)
+                .map(this::toListEntry)
                 .toList();
         return ResponseEntity.ok()
                 .header("X-Page", String.valueOf(slice.getNumber()))
@@ -188,10 +185,29 @@ public class VaultNoteController {
                 .body(items);
     }
 
+    /**
+     * One tampered row must not hide every other note, so lists flag it instead of failing.
+     */
+    private NoteResponse toListEntry(VaultNote note) {
+        if (!hasValidSignature(note)) {
+            log.warn("PQC ML-DSA integrity verification failed for note id={}", note.getId());
+            return NoteResponse.tampered(note);
+        }
+        return decrypt(note);
+    }
+
+    private boolean hasValidSignature(VaultNote note) {
+        return pqc.verify(note.integrityPayload(), note.getPqcSignature());
+    }
+
     private NoteResponse verifyAndDecrypt(VaultNote note) {
-        if (!pqc.verify(note.integrityPayload(), note.getPqcSignature())) {
+        if (!hasValidSignature(note)) {
             throw new IllegalStateException("PQC ML-DSA integrity verification failed for note id=" + note.getId());
         }
+        return decrypt(note);
+    }
+
+    private NoteResponse decrypt(VaultNote note) {
         String plaintext = pqc.decrypt(note.getKemCiphertext(), note.getIv(), note.getSecretContent());
         return NoteResponse.from(note, plaintext);
     }

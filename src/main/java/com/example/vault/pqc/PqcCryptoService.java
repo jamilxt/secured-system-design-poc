@@ -103,6 +103,9 @@ public class PqcCryptoService {
     }
 
     public boolean verify(String message, String signatureB64) {
+        if (signatureB64 == null) {
+            return false;
+        }
         try {
             Signature sig = Signature.getInstance("ML-DSA");
             sig.initVerify(mlDsaKeyPair.getPublic());

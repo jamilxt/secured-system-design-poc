@@ -113,6 +113,26 @@ class PostQuantumCryptoTest {
     }
 
     @Test
+    void longestAllowedMultiByteSecretIsStored() throws Exception {
+        String tokenBody = mockMvc.perform(post("/api/auth/token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"username":"alice","password":"AliceStrongPass!2026"}
+                                """))
+                .andReturn().getResponse().getContentAsString();
+        String token = objectMapper.readTree(tokenBody).get("accessToken").asText();
+
+        String secret = "\u6f22".repeat(2000); // 3 bytes per character in UTF-8
+        mockMvc.perform(post("/api/notes")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                java.util.Map.of("title", "Multi-byte secret", "secretContent", secret))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.secretContent").value(secret));
+    }
+
+    @Test
     void securityLabFrontendIsServed() throws Exception {
         mockMvc.perform(get("/index.html"))
                 .andExpect(status().isOk())
