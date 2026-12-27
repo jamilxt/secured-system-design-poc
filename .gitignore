@@ -9,3 +9,4 @@ target/
 nginx/certs/*.key
 nginx/certs/*.crt
 nginx/certs/*.pem
+.run/

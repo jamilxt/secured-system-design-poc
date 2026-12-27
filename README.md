@@ -1,5 +1,34 @@
 # Secured System Design POC (Spring Boot 4 + Java 25 LTS + Nginx + PQC)
 
+> **For learning, on your own computer only.** The Attack Lab contains deliberately broken code. Never run the `lab`
+> profile on a server, and never try these attacks on a system that is not yours.
+
+## Start here
+
+You need **Java 25** ([download](https://adoptium.net/temurin/releases/?version=25)). Maven is not needed: `mvnw` fetches it on the first run.
+
+```bash
+git clone https://github.com/jamilxt/secured-system-design-poc
+cd secured-system-design-poc
+./mvnw spring-boot:run -Dspring-boot.run.profiles=lab
+```
+
+On Windows, use `mvnw.cmd` instead of `./mvnw` (in PowerShell: `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=lab"`).
+
+Then open **<http://127.0.0.1:8080/lab/index.html>**. You attack a broken version of the app, add the layer that stops
+the attack, and attack it again. There are 15 attacks and 6 layers. Press `Ctrl+C` in the terminal to stop the app.
+
+### Video series: Secure System Design (Bangla)
+
+| Episode | Attack | Try it in the lab | Layer |
+| :--- | :--- | :--- | :--- |
+| 0 | Meet the app and its 7 APIs | the opening screen | |
+| 1 | No login: a stranger reads every note | No login | Login |
+
+More episodes follow, one attack at a time. By [jamilxt](https://github.com/jamilxt): Learn, Build & Share.
+
+## What this project is
+
 A step-by-step Git history demonstrating how to transform an **intentionally vulnerable REST API behind Nginx** into a **defense-in-depth, Post-Quantum secured system** using **Spring Boot 4.0.11**, **Spring Security 7**, and **Java 25 LTS** native Post-Quantum Cryptography (**FIPS 203 `ML-KEM-768`** & **FIPS 204 `ML-DSA-65`**).
 
 ## Target Defense-in-Depth Architecture
@@ -45,11 +74,7 @@ For the full **why we did each control + how each vulnerability is attacked**, s
 
 ## Attack Lab: watch every attack hit a broken and a fixed version
 
-```bash
-mvn spring-boot:run -Dspring-boot.run.profiles=lab
-```
-
-Open **`http://127.0.0.1:8080/lab/index.html`**. Each of the 15 attacks is sent for real, first to a deliberately
+Start it as shown in [Start here](#start-here). Each of the 15 attacks is sent for real, first to a deliberately
 broken endpoint and then to the secured API. Press `1` to attack the broken version, `2` to attack the fixed one, and
 the arrow keys to move between attacks. The scorecard runs them all.
 
@@ -58,18 +83,17 @@ listens on `127.0.0.1`. Never enable this profile on a server.
 
 ---
 
-## Quick Start
+## Other ways to run it
 
 ### 1. Run the Full Test Suite (Java 25 LTS)
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-25-amazon-corretto   # or your JDK 25 path
-export PATH="$JAVA_HOME/bin:$PATH"
-mvn test
+java -version   # must say 25; if not, point JAVA_HOME to your JDK 25
+./mvnw test
 ```
 
 ### 2. Run Locally & Open the Interactive Security Lab
 ```bash
-mvn spring-boot:run
+./mvnw spring-boot:run
 ```
 Then open **`http://127.0.0.1:8080/`** in your browser to use the **Live Defense-in-Depth Pipeline**, **Attack Simulator**, and **Post-Quantum X-Ray**!
 
@@ -128,3 +152,7 @@ curl -sk -X POST https://localhost/api/auth/logout -H "Authorization: Bearer $TO
 | `alice` | `AliceStrongPass!2026` | `USER` |
 | `bob` | `BobStrongPass!2026` | `USER` |
 | `admin` | `AdminStrongPass!2026` | `ADMIN`, `USER` |
+
+## Licence
+
+[MIT](./LICENSE)
