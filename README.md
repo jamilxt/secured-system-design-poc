@@ -15,7 +15,7 @@ cd secured-system-design-poc
 
 On Windows, use `mvnw.cmd` instead of `./mvnw` (in PowerShell: `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=lab"`).
 
-Then open **<http://127.0.0.1:8080/lab/index.html>**. You attack a broken version of the app, add the layer that stops
+Then open **<http://localhost:8080/lab/index.html>**. You attack a broken version of the app, add the layer that stops
 the attack, and attack it again. There are 15 attacks and 6 layers. Press `Ctrl+C` in the terminal to stop the app.
 
 ### Video series: Secure System Design (Bangla)
@@ -95,7 +95,7 @@ java -version   # must say 25; if not, point JAVA_HOME to your JDK 25
 ```bash
 ./mvnw spring-boot:run
 ```
-Then open **`http://127.0.0.1:8080/`** in your browser to use the **Live Defense-in-Depth Pipeline**, **Attack Simulator**, and **Post-Quantum X-Ray**!
+Then open **`http://localhost:8080/`** in your browser to use the **Live Defense-in-Depth Pipeline**, **Attack Simulator**, and **Post-Quantum X-Ray**!
 
 ### 3. Run Full Stack with Hardened Nginx + Docker
 ```bash
