@@ -1,0 +1,2 @@
+# Trivy loads this file by itself, on your computer and in CI
+ignorefile: .trivyignore.yaml

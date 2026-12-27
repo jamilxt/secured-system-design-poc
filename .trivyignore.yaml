@@ -1,0 +1,9 @@
+# Checked findings that the CI scan should skip. trivy.yaml points here.
+#
+# "Image should not run as root", for nginx/Dockerfile: the Nginx master process needs root to open ports 80 and 443,
+# the workers that talk to clients run as "nginx", and docker-compose.yml removes all but four capabilities.
+# The app image does set a normal user. Limited to one file, so the rule still guards the main Dockerfile.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - nginx/Dockerfile
