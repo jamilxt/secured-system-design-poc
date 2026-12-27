@@ -22,7 +22,7 @@ the attack, and attack it again. There are 15 attacks and 6 layers. Press `Ctrl+
 
 | Episode | Attack | Try it in the lab | Layer |
 | :--- | :--- | :--- | :--- |
-| 0 | Meet the app and its 7 APIs | the opening screen | |
+| [0](https://www.youtube.com/shorts/pitKGTNZ3WA) | [Meet the app and its 7 APIs](https://www.youtube.com/shorts/pitKGTNZ3WA) | the opening screen | |
 | 1 | No login: a stranger reads every note | No login | Login |
 
 More episodes follow, one attack at a time. By [jamilxt](https://github.com/jamilxt): Learn, Build & Share.
