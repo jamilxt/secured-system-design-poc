@@ -44,8 +44,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned to a commit, not a tag: in March 2026 attackers moved this action's tags to malicious code (CVE-2026-33634)
       - name: Trivy filesystem & IaC misconfiguration scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: "."
@@ -57,7 +58,7 @@ jobs:
         run: docker build -t vault-api:ci .
 
       - name: Trivy container image scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: "vault-api:ci"
           severity: "HIGH,CRITICAL"

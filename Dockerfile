@@ -12,6 +12,8 @@ COPY src ./src
 RUN mvn -B package -DskipTests
 
 FROM eclipse-temurin:25-jre-alpine
+# Take the latest Alpine security fixes, because the base image can lag behind them
+RUN apk upgrade --no-cache
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 WORKDIR /app
 COPY --from=build --chown=appuser:appgroup /workspace/target/*.jar app.jar
