@@ -4,7 +4,7 @@
 # - Runs on JRE-only Alpine image instead of full JDK
 # - Runs as dedicated non-root user (prevents container breakout -> root escalation)
 
-FROM maven:3.9-eclipse-temurin-25-alpine AS build
+FROM maven:3.10.2-eclipse-temurin-27-alpine AS build
 WORKDIR /workspace
 COPY pom.xml .
 RUN mvn -B dependency:go-offline
