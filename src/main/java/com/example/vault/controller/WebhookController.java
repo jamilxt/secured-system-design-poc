@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Demonstrates SSRF-hardened outbound webhook validation (OWASP API7).
+ * Demonstrates SSRF-hardened outbound webhook validation (CWE-918, OWASP Top 10:2025 A01).
  * Any webhook target URL must pass {@link SsrfSafeUrlValidator} before it is accepted or invoked.
  */
 @RestController

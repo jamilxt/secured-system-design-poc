@@ -20,7 +20,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Hardened outbound URL validator defending against Server-Side Request Forgery (OWASP API7).
+ * Hardened outbound URL validator defending against Server-Side Request Forgery (CWE-918, OWASP Top 10:2025 A01).
  *
  * <p>Defense layers enforced in order:
  * <ol>
@@ -30,10 +30,14 @@ import java.util.stream.Collectors;
  *   <li><b>Explicit host allowlist:</b> Only pre-approved partner hostnames are accepted.</li>
  *   <li><b>Post-DNS IP validation:</b> Resolves all A/AAAA records and blocks loopback, RFC 1918
  *       private networks, CGNAT, link-local / cloud metadata ({@code 169.254.169.254}), multicast,
- *       and IPv6 ULA ({@code fc00::/7})—stopping DNS rebinding to internal infrastructure.</li>
+ *       IPv6 ULA ({@code fc00::/7}) and other non-public ranges.</li>
  *   <li><b>No automatic redirects:</b> Paired with {@link #createHardenedHttpClient()} using
  *       {@link HttpClient.Redirect#NEVER} so an allowlisted host cannot 302-redirect internally.</li>
  * </ol>
+ *
+ * <p><b>This project only validates the address, it never calls it.</b> Code that makes the call must connect
+ * to the IP that was checked here: a normal HTTP client looks the name up again, and an attacker who controls
+ * the DNS can answer with an internal IP the second time (DNS rebinding).
  */
 @Service
 public class SsrfSafeUrlValidator {
@@ -98,7 +102,7 @@ public class SsrfSafeUrlValidator {
             throw new SsrfBlockedException("Target host is not in the outbound allowlist");
         }
 
-        // 6. Resolve DNS and verify EVERY returned IP is globally routable (blocks DNS rebinding)
+        // 6. Resolve DNS and verify that EVERY returned IP is public
         InetAddress[] addresses;
         try {
             addresses = dnsResolver.resolve(normalizedHost);
@@ -140,21 +144,18 @@ public class SsrfSafeUrlValidator {
             return isBlockedIpv4(bytes);
         }
         if (address instanceof Inet6Address && bytes.length == 16) {
-            // IPv6 Unique Local Address (fc00::/7 -> fc00:: to fdff::)
-            int firstByte = bytes[0] & 0xFF;
-            if ((firstByte & 0xFE) == 0xFC) {
-                return true;
-            }
-            // IPv6 link-local (fe80::/10)
-            int secondByte = bytes[1] & 0xFF;
-            if (firstByte == 0xFE && (secondByte & 0xC0) == 0x80) {
-                return true;
-            }
             // IPv4-mapped IPv6 (::ffff:0:0/96)
             if (isIpv4MappedIpv6(bytes)) {
                 byte[] v4 = Arrays.copyOfRange(bytes, 12, 16);
                 return isBlockedIpv4(v4);
             }
+            // Only 2000::/3 is public. This leaves out ULA (fc00::/7), link-local (fe80::/10), NAT64 (64:ff9b::/96)...
+            boolean global = (bytes[0] & 0xE0) == 0x20;
+            // ...and these parts of it hide an IPv4 address inside, or are for documentation only
+            boolean sixToFour = bytes[0] == 0x20 && bytes[1] == 0x02;                                        // 2002::/16
+            boolean teredo = bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0 && bytes[3] == 0;          // 2001::/32
+            boolean docs = bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0D && bytes[3] == (byte) 0xB8; // 2001:db8::/32
+            return !global || sixToFour || teredo || docs;
         }
         return false;
     }
@@ -162,6 +163,7 @@ public class SsrfSafeUrlValidator {
     private static boolean isBlockedIpv4(byte[] b) {
         int b0 = b[0] & 0xFF;
         int b1 = b[1] & 0xFF;
+        int b2 = b[2] & 0xFF;
         return b0 == 0                                      // 0.0.0.0/8 (current network)
                 || b0 == 10                                 // 10.0.0.0/8 (RFC 1918)
                 || (b0 == 100 && (b1 >= 64 && b1 <= 127))   // 100.64.0.0/10 (Carrier-Grade NAT)
@@ -169,6 +171,10 @@ public class SsrfSafeUrlValidator {
                 || (b0 == 169 && b1 == 254)                 // 169.254.0.0/16 (link-local & cloud metadata)
                 || (b0 == 172 && (b1 >= 16 && b1 <= 31))    // 172.16.0.0/12 (RFC 1918)
                 || (b0 == 192 && b1 == 168)                 // 192.168.0.0/16 (RFC 1918)
+                || (b0 == 192 && b1 == 0 && (b2 == 0 || b2 == 2)) // 192.0.0.0/24 and 192.0.2.0/24 (special use)
+                || (b0 == 198 && (b1 == 18 || b1 == 19))    // 198.18.0.0/15 (network testing)
+                || (b0 == 198 && b1 == 51 && b2 == 100)     // 198.51.100.0/24 (documentation)
+                || (b0 == 203 && b1 == 0 && b2 == 113)      // 203.0.113.0/24 (documentation)
                 || b0 >= 224;                               // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
     }
 

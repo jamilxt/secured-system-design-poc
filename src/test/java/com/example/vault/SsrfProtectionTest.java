@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Verifies Lesson 16: SSRF Protection (OWASP API7) across scheme, allowlist, and post-DNS IP checks.
+ * Verifies Lesson 16: SSRF Protection (CWE-918, OWASP Top 10:2025 A01) across scheme, allowlist, and post-DNS IP checks.
  */
 @SpringBootTest
 @AutoConfigureMockMvc

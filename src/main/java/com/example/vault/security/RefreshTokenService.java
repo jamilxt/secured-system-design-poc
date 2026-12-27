@@ -42,7 +42,7 @@ public class RefreshTokenService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final Map<String, StoredRefreshToken> tokensByHash = new ConcurrentHashMap<>();
-    private final Map<String, Boolean> revokedFamilies = new ConcurrentHashMap<>();
+    private final Map<String, Instant> revokedFamilies = new ConcurrentHashMap<>();
     private final Clock clock;
 
     public RefreshTokenService() {
@@ -98,7 +98,7 @@ public class RefreshTokenService {
 
         // Synchronize on the stored record to make one-time rotation atomic under concurrent requests
         synchronized (stored) {
-            if (Boolean.TRUE.equals(revokedFamilies.get(stored.familyId))) {
+            if (isFamilyRevoked(stored.familyId)) {
                 throw new InvalidRefreshTokenException("Refresh token family has been revoked");
             }
 
@@ -123,13 +123,29 @@ public class RefreshTokenService {
     }
 
     /**
-     * Revokes all refresh tokens belonging to a specific login session family.
+     * Revokes a whole login session: its refresh tokens, and through {@link RevokedJwtValidator}
+     * every access token that was issued in it.
      */
     public void revokeFamily(String familyId) {
         if (familyId == null || familyId.isBlank()) {
             return;
         }
-        revokedFamilies.put(familyId, Boolean.TRUE);
+        // Remember it until the newest token this family could hold has expired
+        revokedFamilies.put(familyId, clock.instant().plusSeconds(REFRESH_TOKEN_TTL_SECONDS + 3600));
+    }
+
+    /**
+     * Returns {@code true} if this login session was logged out or cancelled after a token was reused.
+     */
+    public boolean isFamilyRevoked(String familyId) {
+        return familyId != null && revokedFamilies.containsKey(familyId);
+    }
+
+    /** Removes expired entries so logging in all day never fills the memory. */
+    private void purgeExpired() {
+        Instant now = clock.instant();
+        tokensByHash.values().removeIf(token -> now.isAfter(token.expiresAt));
+        revokedFamilies.values().removeIf(now::isAfter);
     }
 
     /**
@@ -147,6 +163,7 @@ public class RefreshTokenService {
     }
 
     private IssuedRefreshToken createTokenInFamily(String familyId, String username, List<String> roles) {
+        purgeExpired();
         byte[] bytes = new byte[32]; // 256 bits of CSPRNG entropy
         SECURE_RANDOM.nextBytes(bytes);
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

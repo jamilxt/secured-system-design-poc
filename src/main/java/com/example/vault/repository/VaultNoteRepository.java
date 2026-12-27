@@ -12,7 +12,7 @@ public interface VaultNoteRepository extends JpaRepository<VaultNote, Long> {
 
     List<VaultNote> findByOwner(String owner);
 
-    // Bounded pagination prevents OWASP API4 CPU/memory exhaustion during PQC decryption & verification
+    // Bounded pagination prevents CPU/memory exhaustion during PQC decryption & verification
     Page<VaultNote> findByOwner(String owner, Pageable pageable);
 
     Optional<VaultNote> findByIdAndOwner(Long id, String owner);

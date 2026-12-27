@@ -26,6 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Note on username enumeration:
  * Lockouts are tracked for <em>any</em> attempted username (whether it exists or not) and return
  * the same generic 429 response, preventing attackers from probing valid usernames.
+ *
+ * <p>Known trade-off: anyone who knows a username can lock it on purpose with five wrong passwords.
+ * Real systems soften this with a CAPTCHA, a trusted-device check or passkeys.
  */
 @Service
 public class LoginAttemptService {
@@ -35,6 +38,9 @@ public class LoginAttemptService {
     public static final Duration DEFAULT_BASE_LOCKOUT = Duration.ofMinutes(15);
     public static final Duration MAX_LOCKOUT = Duration.ofHours(2);
 
+    private static final Duration FORGET_AFTER = Duration.ofHours(24);
+    private static final Duration CLEANUP_INTERVAL = Duration.ofMinutes(1);
+
     private static final Logger log = LoggerFactory.getLogger(LoginAttemptService.class);
 
     private final Map<String, AttemptState> attempts = new ConcurrentHashMap<>();
@@ -42,6 +48,7 @@ public class LoginAttemptService {
     private final int maxAttempts;
     private final Duration window;
     private final Duration baseLockout;
+    private volatile Instant nextCleanup = Instant.MIN;
 
     public LoginAttemptService() {
         this(Clock.systemUTC(), DEFAULT_MAX_ATTEMPTS, DEFAULT_WINDOW, DEFAULT_BASE_LOCKOUT);
@@ -57,45 +64,51 @@ public class LoginAttemptService {
     private static final class AttemptState {
         final Deque<Instant> recentFailures = new ArrayDeque<>();
         Instant lockedUntil;
+        Instant lastSeen;
         int lockoutLevel;
+        int inProgress; // guesses whose password is being checked right now
     }
 
     /**
-     * Checks whether login attempts for {@code username} are currently allowed.
-     * Throws {@link AccountLockedException} with exact {@code Retry-After} seconds if locked.
+     * Checks whether a login attempt for {@code username} is allowed, and reserves a place for it.
+     * Attempts still in progress count too, otherwise a robot could send hundreds of guesses at the
+     * same moment and have them all checked before the first failure is recorded.
+     *
+     * <p>Every allowed attempt must end with {@link #recordFailure}, {@link #recordSuccess} or {@link #release}.
+     *
+     * @throws AccountLockedException with the {@code Retry-After} seconds if the attempt is refused
      */
     public void checkAllowed(String username) {
-        String key = normalize(username);
-        AttemptState state = attempts.get(key);
-        if (state == null) {
-            return;
-        }
-        synchronized (state) {
+        attempts.compute(normalize(username), (key, existing) -> {
+            AttemptState state = existing != null ? existing : new AttemptState();
             Instant now = clock.instant();
-            if (state.lockedUntil != null && now.isBefore(state.lockedUntil)) {
-                long remaining = Math.max(1L, Duration.between(now, state.lockedUntil).toSeconds());
-                throw new AccountLockedException(remaining);
+            if (state.lockedUntil != null) {
+                if (now.isBefore(state.lockedUntil)) {
+                    throw new AccountLockedException(Duration.between(now, state.lockedUntil).toSeconds());
+                }
+                state.lockedUntil = null; // the lockout is over; lockoutLevel stays, so the next one is longer
             }
-            if (state.lockedUntil != null && !now.isBefore(state.lockedUntil)) {
-                // Lockout window has elapsed; clear lock but keep lockoutLevel for progressive backoff
-                state.lockedUntil = null;
-                state.recentFailures.clear();
+            forgetOldFailures(state, now);
+            if (state.recentFailures.size() + state.inProgress >= maxAttempts) {
+                throw new AccountLockedException(1);
             }
-        }
+            state.inProgress++;
+            state.lastSeen = now;
+            return state;
+        });
     }
 
     /**
      * Records a failed login attempt and engages progressive lockout once the threshold is reached.
      */
     public void recordFailure(String username) {
-        String key = normalize(username);
-        AttemptState state = attempts.computeIfAbsent(key, k -> new AttemptState());
-        synchronized (state) {
+        forgetIdleUsernames();
+        attempts.compute(normalize(username), (key, existing) -> {
+            AttemptState state = existing != null ? existing : new AttemptState();
             Instant now = clock.instant();
-            Instant cutoff = now.minus(window);
-            while (!state.recentFailures.isEmpty() && state.recentFailures.peekFirst().isBefore(cutoff)) {
-                state.recentFailures.pollFirst();
-            }
+            state.inProgress = Math.max(0, state.inProgress - 1);
+            state.lastSeen = now;
+            forgetOldFailures(state, now);
             state.recentFailures.addLast(now);
 
             if (state.recentFailures.size() >= maxAttempts) {
@@ -110,14 +123,53 @@ public class LoginAttemptService {
                 log.warn("Account temporarily locked due to repeated failed logins (level={}, duration={}s)",
                         state.lockoutLevel, lockDuration.toSeconds());
             }
-        }
+            return state;
+        });
     }
 
     /**
      * Resets failure counters after a successful authentication.
      */
     public void recordSuccess(String username) {
-        attempts.remove(normalize(username));
+        attempts.computeIfPresent(normalize(username), (key, state) -> {
+            if (state.inProgress <= 1) {
+                return null;
+            }
+            AttemptState fresh = new AttemptState();
+            fresh.inProgress = state.inProgress - 1;
+            fresh.lastSeen = clock.instant();
+            return fresh;
+        });
+    }
+
+    /**
+     * Gives back the reserved place when the attempt ended without a verdict on the password.
+     */
+    public void release(String username) {
+        attempts.computeIfPresent(normalize(username), (key, state) -> {
+            state.inProgress = Math.max(0, state.inProgress - 1);
+            return state;
+        });
+    }
+
+    private void forgetOldFailures(AttemptState state, Instant now) {
+        Instant cutoff = now.minus(window);
+        while (!state.recentFailures.isEmpty() && state.recentFailures.peekFirst().isBefore(cutoff)) {
+            state.recentFailures.pollFirst();
+        }
+    }
+
+    /** Usernames are attacker-controlled, so names nobody has tried for a day must not fill the memory. */
+    private void forgetIdleUsernames() {
+        Instant now = clock.instant();
+        if (now.isBefore(nextCleanup)) {
+            return;
+        }
+        nextCleanup = now.plus(CLEANUP_INTERVAL);
+        Instant cutoff = now.minus(FORGET_AFTER);
+        for (String key : attempts.keySet()) {
+            attempts.computeIfPresent(key, (k, state) -> state.lastSeen.isBefore(cutoff) ? null : state);
+        }
     }
 
     private static String normalize(String username) {

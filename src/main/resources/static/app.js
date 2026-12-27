@@ -619,7 +619,7 @@ async function inspectPqc(note) {
   [
     ["1. Encapsulate", "ML-KEM-768 wraps a fresh AES-256 key for this secret."],
     ["2. Encrypt", "AES-256-GCM seals the plaintext with a random 96-bit IV."],
-    ["3. Sign", "ML-DSA-65 signs owner, title, KEM blob, IV, and ciphertext."],
+    ["3. Sign", "ML-DSA-65 signs every column of the row except the signature itself."],
   ].forEach(([title, detail]) => {
     const step = document.createElement("div");
     step.className = "crypto-step";

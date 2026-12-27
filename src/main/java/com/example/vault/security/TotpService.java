@@ -34,6 +34,7 @@ public class TotpService {
     private final Map<String, byte[]> userSecrets = new ConcurrentHashMap<>();
     private final Map<String, Long> lastUsedStepByUser = new ConcurrentHashMap<>();
     private final Map<String, Object> userLocks = new ConcurrentHashMap<>();
+    private final LoginAttemptService wrongCodes;
     private final Clock clock;
 
     public TotpService() {
@@ -42,6 +43,8 @@ public class TotpService {
 
     public TotpService(Clock clock) {
         this.clock = clock;
+        this.wrongCodes = new LoginAttemptService(clock, LoginAttemptService.DEFAULT_MAX_ATTEMPTS,
+                LoginAttemptService.DEFAULT_WINDOW, LoginAttemptService.DEFAULT_BASE_LOCKOUT);
         // Pre-provision 160-bit TOTP secrets for the demo accounts (in production, store encrypted in KMS/DB)
         provisionSecret("alice");
         provisionSecret("bob");
@@ -72,7 +75,8 @@ public class TotpService {
 
     /**
      * Verifies a 6-digit TOTP code with ±1 time-step skew tolerance and constant-time comparison.
-     * Prevents replay by ensuring a time step can only be consumed once per user.
+     * Prevents replay by ensuring a time step can only be consumed once per user. Five wrong codes lock
+     * the check for a while, because a robot can try all one million codes (RFC 4226, section 7.3).
      */
     public boolean verifyCode(String username, String providedCode) {
         if (username == null || providedCode == null || !providedCode.matches("^\\d{6}$")) {
@@ -83,6 +87,7 @@ public class TotpService {
             return false;
         }
 
+        wrongCodes.checkAllowed(username);
         long currentStep = clock.instant().getEpochSecond() / TIME_STEP_SECONDS;
         byte[] providedBytes = providedCode.getBytes();
 
@@ -93,9 +98,11 @@ public class TotpService {
             }
             String expected = generateCodeForStep(secret, candidateStep);
             if (MessageDigest.isEqual(providedBytes, expected.getBytes())) {
+                wrongCodes.recordSuccess(username);
                 return consumeStep(username, candidateStep);
             }
         }
+        wrongCodes.recordFailure(username);
         return false;
     }
 

@@ -21,7 +21,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import java.util.List;
 
 /**
- * Centralized safe error handling using RFC 7807 ProblemDetail.
+ * Centralized safe error handling using RFC 9457 ProblemDetail.
  * Prevents leaking stack traces, SQL table names, or internal implementation details.
  * The base class maps Spring MVC client errors (malformed JSON, bad parameters, wrong method)
  * to their proper 4xx status, so only genuine server faults reach the catch-all below.
@@ -144,7 +144,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+        // The message may come from any library, so it goes to our log and not to the caller
+        log.warn("Rejected request: {}", ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid request");
         problem.setTitle("Bad Request");
         return problem;
     }

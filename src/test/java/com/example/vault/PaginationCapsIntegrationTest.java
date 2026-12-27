@@ -14,7 +14,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Verifies Lesson 14: OWASP API4 bounded pagination and resource consumption caps.
+ * Verifies Lesson 14: bounded pagination and resource consumption caps (CWE-770).
  */
 @SpringBootTest
 @AutoConfigureMockMvc

@@ -3,9 +3,11 @@ package com.example.vault.controller;
 import com.example.vault.security.JwtKeyConfig;
 import com.example.vault.security.LoginAttemptService;
 import com.example.vault.security.RefreshTokenService;
+import com.example.vault.security.RevokedJwtValidator;
 import com.example.vault.security.TokenRevocationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -37,7 +39,6 @@ import java.util.UUID;
 public class AuthController {
 
     private static final long ACCESS_TOKEN_TTL_SECONDS = 900; // 15-minute short-lived access token
-    private static final String FAMILY_CLAIM = "fam";
 
     private final AuthenticationManager authenticationManager;
     private final JwtEncoder jwtEncoder;
@@ -60,12 +61,12 @@ public class AuthController {
     }
 
     public record LoginRequest(
-            @NotBlank String username,
-            @NotBlank String password
+            @NotBlank @Size(max = 64) String username,
+            @NotBlank @Size(max = 128) String password
     ) {}
 
     public record RefreshRequest(
-            @NotBlank String refreshToken
+            @NotBlank @Size(max = 128) String refreshToken
     ) {}
 
     public record TokenResponse(
@@ -88,6 +89,9 @@ public class AuthController {
             );
         } catch (BadCredentialsException ex) {
             loginAttemptService.recordFailure(request.username());
+            throw ex;
+        } catch (RuntimeException ex) {
+            loginAttemptService.release(request.username());
             throw ex;
         }
 
@@ -128,13 +132,14 @@ public class AuthController {
     }
 
     /**
-     * Immediately revokes the caller's current access token ({@code jti}) and its refresh-token family.
+     * Immediately revokes the caller's current access token ({@code jti}) and its token family: the refresh
+     * token and every older access token of the same login.
      */
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@AuthenticationPrincipal Jwt jwt) {
         tokenRevocationService.revoke(jwt.getId(), jwt.getExpiresAt());
-        String familyId = jwt.getClaimAsString(FAMILY_CLAIM);
+        String familyId = jwt.getClaimAsString(RevokedJwtValidator.FAMILY_CLAIM);
         if (familyId != null && !familyId.isBlank()) {
             refreshTokenService.revokeFamily(familyId);
         } else {
@@ -151,7 +156,7 @@ public class AuthController {
                 .expiresAt(now.plus(ACCESS_TOKEN_TTL_SECONDS, ChronoUnit.SECONDS))
                 .subject(subject)
                 .claim("roles", roles)
-                .claim(FAMILY_CLAIM, familyId)
+                .claim(RevokedJwtValidator.FAMILY_CLAIM, familyId)
                 .build();
         return jwtEncoder.encode(JwtEncoderParameters.from(claims)).getTokenValue();
     }

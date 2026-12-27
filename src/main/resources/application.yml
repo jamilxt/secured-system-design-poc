@@ -30,7 +30,7 @@ management:
     health:
       show-details: never
 
-# Outbound webhook SSRF allowlist (OWASP API7)
+# Outbound webhook SSRF allowlist (CWE-918)
 vault:
   ssrf:
     allowed-hosts:

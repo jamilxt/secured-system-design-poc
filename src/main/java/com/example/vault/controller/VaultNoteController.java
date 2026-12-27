@@ -35,7 +35,7 @@ import java.util.List;
  * - Secrets are encrypted at rest with Java 25 native ML-KEM-768 + AES-256-GCM.
  * - Integrity is verified on every read with Java 25 native ML-DSA-65 signatures.
  * - High-risk bulk secret export requires fresh RFC 6238 TOTP step-up MFA.
- * - All list endpoints enforce strict pagination caps (OWASP API4) to bound PQC CPU/memory usage.
+ * - All list endpoints enforce strict pagination caps (CWE-770) to bound PQC CPU/memory usage.
  */
 @RestController
 @RequestMapping("/api")
@@ -46,6 +46,7 @@ public class VaultNoteController {
 
     public static final int DEFAULT_PAGE_SIZE = 20;
     public static final int MAX_PAGE_SIZE = 50;
+    public static final int MAX_PAGE = 1_000_000; // keeps page * size inside an int, which JPA needs
 
     private final VaultNoteRepository repository;
     private final PqcCryptoService pqc;
@@ -69,7 +70,9 @@ public class VaultNoteController {
 
     @GetMapping("/notes")
     public ResponseEntity<List<NoteResponse>> listMyNotes(
-            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "page must be >= 0")
+            @Max(value = MAX_PAGE, message = "page must not exceed 1000000") int page,
             @RequestParam(defaultValue = "20")
             @Min(value = 1, message = "size must be >= 1")
             @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size,
@@ -149,7 +152,9 @@ public class VaultNoteController {
     @GetMapping("/notes/search")
     public ResponseEntity<List<NoteResponse>> search(
             @RequestParam @Size(max = 100) String q,
-            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "page must be >= 0")
+            @Max(value = MAX_PAGE, message = "page must not exceed 1000000") int page,
             @RequestParam(defaultValue = "20")
             @Min(value = 1, message = "size must be >= 1")
             @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size,
@@ -163,7 +168,9 @@ public class VaultNoteController {
     @GetMapping("/admin/notes")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<List<NoteResponse>> adminAuditAllNotes(
-            @RequestParam(defaultValue = "0") @Min(value = 0, message = "page must be >= 0") int page,
+            @RequestParam(defaultValue = "0")
+            @Min(value = 0, message = "page must be >= 0")
+            @Max(value = MAX_PAGE, message = "page must not exceed 1000000") int page,
             @RequestParam(defaultValue = "20")
             @Min(value = 1, message = "size must be >= 1")
             @Max(value = MAX_PAGE_SIZE, message = "size must not exceed 50") int size
