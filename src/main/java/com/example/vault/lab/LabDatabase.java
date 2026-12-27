@@ -16,11 +16,12 @@ import java.util.UUID;
 @Profile("lab")
 public class LabDatabase {
 
-    private static final String URL = "jdbc:h2:mem:attacklab;DB_CLOSE_DELAY=-1";
+    private static final String URL = "jdbc:h2:mem:attacklab";
     private static final String ADMIN_PASSWORD = UUID.randomUUID().toString();
 
-    private final JdbcTemplate admin = connect("lab_admin", ADMIN_PASSWORD);
-    private final JdbcTemplate limited = connect("lab_user", "lab");
+    private final JdbcTemplate admin = connect(URL + ";DB_CLOSE_DELAY=-1", "lab_admin", ADMIN_PASSWORD);
+    // Settings in the URL need admin rights, so the limited user connects without them
+    private final JdbcTemplate limited = connect(URL, "lab_user", "lab");
 
     LabDatabase() {
         admin.execute("""
@@ -53,8 +54,8 @@ public class LabDatabase {
                 owner, title, secret, adminOnly);
     }
 
-    private static JdbcTemplate connect(String user, String password) {
-        DriverManagerDataSource dataSource = new DriverManagerDataSource(URL, user, password);
+    private static JdbcTemplate connect(String url, String user, String password) {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url, user, password);
         dataSource.setDriverClassName("org.h2.Driver");
         return new JdbcTemplate(dataSource);
     }

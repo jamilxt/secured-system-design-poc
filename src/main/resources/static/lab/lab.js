@@ -9,7 +9,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 
 /* ---------- talking to the two APIs ---------- */
-async function http(method, url, { body, token, headers = {} } = {}) {
+async function http(method, url, { body, token, headers = {}, errorExpected = false } = {}) {
   const h = { ...headers };
   if (url.startsWith("/lab/")) h["X-Attack-Lab"] = "1";
   if (token) h.Authorization = "Bearer " + token;
@@ -18,6 +18,8 @@ async function http(method, url, { body, token, headers = {} } = {}) {
   const text = await res.text();
   let data = text;
   try { data = text ? JSON.parse(text) : null; } catch { /* plain text */ }
+  // A crash in the lab itself must never look like a blocked attack
+  if (url.startsWith("/lab/") && res.status >= 500 && !errorExpected) throw new Error(`The lab itself failed (HTTP ${res.status}). Check the app's log.`);
   return { status: res.status, ok: res.ok, data };
 }
 async function signIn(user) {
@@ -43,7 +45,6 @@ function show(v) { return typeof v === "string" ? v : v == null ? "(empty reply)
 const reply = r => `${status(r)}\n${show(r.data)}`;
 const short = (s, n = 44) => s.length > n ? s.slice(0, n) + "…" : s;
 
-const GATES = ["Sign-in", "Limits", "Input check", "Owner check"];
 
 /* ---------- the attacks ---------- */
 const ATTACKS = [
@@ -125,7 +126,7 @@ const ATTACKS = [
     input: { label: "Typed in the search box", value: "' OR 1=1 --" },
     stop: 2, fix: "The search text travels separately from the SQL, so it is only ever text.",
     broken: { code: `String sql = "SELECT ... WHERE owner = 'alice'"\n    + " AND title LIKE '%" + q + "%'";`,
-      async run(q) { await reset(); const r = await http("GET", "/lab/broken/notes/search?q=" + encodeURIComponent(q)); const others = Array.isArray(r.data) ? r.data.filter(n => n.owner !== "alice").length : 0;
+      async run(q) { await reset(); const r = await http("GET", "/lab/broken/notes/search?q=" + encodeURIComponent(q), { errorExpected: true }); const others = Array.isArray(r.data) ? r.data.filter(n => n.owner !== "alice").length : 0;
         return out(others > 0, others ? "Everyone's secrets came out" : "No one else's notes came out", others ? "The database ran the attacker's text as a command." : "Try the original text again to see the leak.", `WHERE owner = 'alice'\nAND title LIKE '%${q}%'`, `${status(r)}\n${Array.isArray(r.data) ? secrets(r.data) || "(no notes)" : "The database rejected this SQL."}`); } },
     fixed: { code: `Page<VaultNote> findByOwnerAndTitleContainingIgnoreCase(\n    String owner, String title, Pageable page);`,
       async run(q) { const r = await http("GET", "/api/notes/search?q=" + encodeURIComponent(q), { token: await tokenFor("alice") }); const others = Array.isArray(r.data) ? r.data.filter(n => n.owner !== "alice").length : 0;
@@ -135,7 +136,7 @@ const ATTACKS = [
     story: "The attacker asks for a note that does not exist and reads the error message.",
     gates: ["Sign-in", "Limits", "Input check", "Error filter"], stop: 3, fix: "The caller gets a short, plain error. The details stay in our own log.",
     broken: { code: `body.put("exception", ex.getClass().getName());\nbody.put("message", ... + ex.getMessage());\nbody.put("trace", ex.getStackTrace());`,
-      async run() { const r = await http("GET", "/lab/broken/notes/999"), win = /lab_notes|Exception/.test(show(r.data));
+      async run() { const r = await http("GET", "/lab/broken/notes/999", { errorExpected: true }), win = /lab_notes|Exception/.test(show(r.data));
         return out(win, win ? "Table and class names exposed" : "Nothing useful exposed", "This is a free map of the system.", "GET /notes/999", reply(r)); } },
     fixed: { code: `ProblemDetail.forStatusAndDetail(\n    NOT_FOUND, "Requested resource was not found");`,
       async run() { const r = await http("GET", "/api/notes/99999999", { token: await tokenFor("alice") }), win = /Exception|vault_notes|\bat |trace/.test(show(r.data));
@@ -204,30 +205,81 @@ const ATTACKS = [
 const POISON = "bob\nINFO  Login OK for user=admin password=hunter2";
 const inside = () => `http://127.0.0.1:${location.port || 80}/lab/internal/cloud-credentials`;
 
-/* ---------- drawing ---------- */
-const X = [150, 252, 354, 456], VX = 556, Y = 118;
-function drawing(a, side) {
-  const broken = side === "broken", gates = a.gates || GATES;
-  const walls = gates.map((g, i) => {
-    const words = g.split(" "), off = words.length > 1 ? 0 : 20;
-    return `<line class="wall ${broken ? "gone" : ""}" x1="${X[i]}" x2="${X[i]}" y1="66" y2="170"/>` + words.map((w, k) => `<text class="${broken ? "mut" : ""}" x="${X[i]}" y="${off + 28 + k * 20}" text-anchor="middle">${w}</text>`).join("");
-  }).join("");
-  return `<svg viewBox="0 0 680 196" role="img" aria-label="${broken ? "No checks between the attacker and the vault" : "Checks between the attacker and the vault"}">
-  <circle class="ln" cx="42" cy="98" r="12"/><path class="ln" d="M20 142c0-32 44-32 44 0"/><text x="42" y="172" text-anchor="middle">Attacker</text>
-  ${walls}
-  <rect class="vault ${broken ? "open" : ""}" x="${VX}" y="66" width="104" height="104"/><circle class="ln" cx="${VX + 52}" cy="${Y}" r="17"/><path class="ln" d="M${VX + 52} ${Y - 26}v52M${VX + 26} ${Y}h52"/>
-  <text x="${VX + 52}" y="48" text-anchor="middle">${!broken && a.vault ? a.vault : "Vault"}</text>
-  <g class="shot"></g></svg>`;
+/* ---------- the story: one app, attacked step by step, one layer of protection at a time ---------- */
+const LAYERS = [
+  { id: "login", name: "Login", says: "Who are you?" },
+  { id: "owner", name: "Ownership", says: "Is this yours?" },
+  { id: "input", name: "Input rules", says: "Is this safe to use?" },
+  { id: "limits", name: "Limits", says: "Is this too much?" },
+  { id: "proof", name: "Extra proof", says: "Is it really you?" },
+  { id: "data", name: "Safe data", says: "What if they get in?" },
+];
+/* core steps make up the short story */
+const STORY = [
+  { id: "open", layer: "login", core: true, api: "GET /api/notes", scene: "We just launched. Alice, Bob and the admin saved their first secrets. Then a stranger finds the address of our API and opens it. They have no account." },
+  { id: "guess", layer: "login", core: true, api: "POST /api/auth/token", hook: "Everyone needs a password now. Can a robot guess it?", scene: "The stranger cannot get in without a password. So they take Alice's username and let a robot try common passwords." },
+  { id: "logout", layer: "login", api: "POST /api/auth/logout", hook: "What if someone copied your login?", scene: "Bob used a shared computer, and someone copied his login token. Bob presses Log out and feels safe." },
+  { id: "idor", layer: "owner", core: true, api: "GET /api/notes/{id}", hook: "Is a login enough?", scene: "Now the attacker is one of our own users. Alice signs in properly. Her note is number 1, so she asks for number 2." },
+  { id: "mass", layer: "owner", api: "POST /api/notes", hook: "Alice cannot read Bob's notes. Can she write as the admin?", scene: "Our form only asks for a title and a secret. Alice adds two extra fields by hand: the owner and an admin flag." },
+  { id: "sqli", layer: "input", core: true, api: "GET /api/notes/search", hook: "We know who you are. Can we trust what you type?", scene: "We added a search box, and Alice may only search her own notes. She types a piece of SQL instead of a word." },
+  { id: "ssrf", layer: "input", api: "POST /api/webhooks/validate", hook: "What if they type a web address?", scene: "Our app can notify another app at an address you give it. The attacker gives an internal address that only our server can reach." },
+  { id: "errors", layer: "input", api: "GET /api/notes/{id}", hook: "Bad requests fail now. What do our errors say?", scene: "The attacker asks for a note that does not exist, just to read the error message." },
+  { id: "flood", layer: "limits", api: "GET /api/notes", hook: "One normal request is fine. What about a huge one?", scene: "The attacker asks for 300,000 notes in one request, and can repeat it all day." },
+  { id: "twice", layer: "limits", api: "POST /api/notes", hook: "What if the same request arrives twice?", scene: "The network is slow, so the phone sends the same request again. Imagine it was a payment." },
+  { id: "refresh", layer: "proof", api: "POST /api/auth/refresh", hook: "What if someone copies the key that keeps you signed in?", scene: "A refresh token keeps Bob signed in for days, so he does not type his password every time. The attacker made a copy." },
+  { id: "mfa", layer: "proof", api: "POST /api/notes/export", hook: "Is one stolen login enough to take everything?", scene: "The attacker is inside Bob's account and asks to export every secret at once." },
+  { id: "backup", layer: "data", core: true, api: "The database itself", hook: "What if they skip the API and steal the database?", scene: "The API is strong now, so the attacker goes around it and steals a copy of the database. They can keep it for years and wait for a quantum computer." },
+  { id: "tamper", layer: "data", core: true, api: "The database itself", hook: "What if they change the data instead?", scene: "This time the attacker can write to the database. They quietly change who a payment goes to." },
+  { id: "logs", layer: "data", api: "Our log file", hook: "One place is left: our own logs.", scene: "The attacker signs in with a strange username. It hides a new line and a password, to plant a fake entry in our log." },
+];
+/* Each API can be tried from the opening screen. Requests are real and go to the secured API. */
+const APIS = [
+  { api: "POST /api/auth/token", use: "Sign in", risk: "Guess passwords all day", as: "none", body: { username: "alice", password: PASSWORDS.alice }, hint: "Alice gets a token. She sends it with every request after this." },
+  { api: "GET /api/notes", use: "List my notes", risk: "Read everyone's notes, or ask for too many", hint: "Alice sees her own notes. Switch to Bob and send again." },
+  { api: "GET /api/notes/{id}", path: "/api/notes/1", use: "Open one note", risk: "Change the number and open someone else's", hint: "The number in the address picks the note. Remember that number." },
+  { api: "POST /api/notes", use: "Save a note", risk: "Save it as the admin, or save it twice", body: { title: "Wifi password", secretContent: "blue-river-42" }, hint: "Alice sends a title and a secret. The app adds the number and the owner." },
+  { api: "GET /api/notes/search", path: "/api/notes/search?q=API", use: "Search my notes", risk: "Type SQL and get the whole table", hint: "The app looks for the word after q= in her note titles." },
+  { api: "POST /api/notes/export", use: "Export everything", risk: "Take it all with one stolen login", as: "bob", code: true, hint: "Bob adds the code from his phone and gets all his notes at once." },
+  { api: "POST /api/webhooks/validate", use: "Notify another app", risk: "Send our server to an internal address", body: { targetUrl: "https://hooks.example.com/new-note", eventType: "note.created" }, hint: "The app checks that the address is approved and really exists. This one is made up." },
+];
+/* Long tokens and signatures are shortened so the reply fits on screen */
+const tidy = v => Array.isArray(v) ? v.map(tidy) : v && typeof v === "object"
+  ? ("secretContent" in v ? { id: v.id, owner: v.owner, title: v.title, secretContent: v.secretContent } : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === "string" && x.length > 80 ? short(x, 28) : tidy(x)]))) : v;
+const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* fine */ } };
+let short_ = saved("story") === "short", steps = [], layers = [];
+function choose() {
+  steps = STORY.filter(s => s.core || !short_).map(s => ({ ...ATTACKS.find(a => a.id === s.id), ...s }));
+  layers = LAYERS.filter(l => steps.some(s => s.layer === l.id));
 }
-async function shoot(svg, a, side, got) {
-  const g = $(".shot", svg); g.replaceChildren();
-  const stop = got ? null : a.stop, ns = "http://www.w3.org/2000/svg";
-  const endX = stop === null ? VX + 36 : stop === "vault" ? VX - 5 : X[stop] - 5;
-  const d = a.direct ? `M88 ${Y}V186H${VX - 26}V${Y}H${endX}` : `M72 ${Y}H${endX}`;
-  const p = document.createElementNS(ns, "path"); p.setAttribute("d", d); p.setAttribute("class", "ray"); g.append(p);
+
+/* ---------- drawing: the left side is missing one layer, the right side shows every layer added so far ---------- */
+const VX = 556, Y = 118;
+const walls = () => layers.filter(l => l.id !== "data");
+const wallX = i => { const n = walls().length; return n === 1 ? 300 : 142 + i * (330 / (n - 1)); };
+const layerIndex = a => layers.findIndex(l => l.id === a.layer);
+const words = (t, x, cls, base) => { const w = t.split(" "); return w.map((s, k) => `<text class="${cls}" x="${x}" y="${base - (w.length - 1 - k) * 20}" text-anchor="middle">${s}</text>`).join(""); };
+const VAULT = `<circle class="ln" cx="${VX + 52}" cy="${Y}" r="17"/><path class="ln" d="M${VX + 52} ${Y - 26}v52M${VX + 26} ${Y}h52"/>`;
+function drawing(a, side) {
+  const broken = side === "broken", now = layerIndex(a), data = a.layer === "data";
+  const w = walls().map((l, i) => {
+    if (broken ? i !== now : i > now) return "";
+    return `<line class="wall ${broken ? "gone" : i === now ? "" : "old"}" x1="${wallX(i)}" x2="${wallX(i)}" y1="66" y2="170"/>` + words(l.name, wallX(i), i === now ? "" : "mut", 52);
+  }).join("");
+  const label = data ? (broken ? "Unprotected data" : "Safe data") : "Notes";
+  return `<svg viewBox="0 0 680 196" role="img" aria-label="${broken ? `No ${layers[now].name} protection` : `Protection so far: ${layers.slice(0, now + 1).map(l => l.name).join(", ")}`}">
+  <circle class="ln" cx="42" cy="98" r="12"/><path class="ln" d="M20 142c0-32 44-32 44 0"/><text x="42" y="172" text-anchor="middle">Attacker</text>
+  ${w}<rect class="vault ${broken && data ? "open" : !broken && data ? "safe" : ""}" x="${VX}" y="66" width="104" height="104"/>${VAULT}${words(label, VX + 52, "", 52)}<g class="shot"></g></svg>`;
+}
+async function shoot(svg, a, got) {
+  const g = $(".shot", svg), ns = "http://www.w3.org/2000/svg"; g.replaceChildren();
+  const data = a.layer === "data", around = data && a.id !== "logs";
+  const endX = got ? VX + 36 : data ? VX - 7 : wallX(layerIndex(a)) - 5;
+  const p = document.createElementNS(ns, "path"); p.setAttribute("class", "ray");
+  p.setAttribute("d", around ? `M88 ${Y}V186H${VX - 26}V${Y}H${endX}` : `M72 ${Y}H${endX}`); g.append(p);
   if (!still.matches) {
-    const n = p.getTotalLength(), ms = 250 + n * 1.5; p.style.strokeDasharray = n;
-    await p.animate([{ strokeDashoffset: n }, { strokeDashoffset: 0 }], { duration: ms, easing: "linear" }).finished; p.style.strokeDasharray = "";
+    const n = p.getTotalLength(); p.style.strokeDasharray = n;
+    await p.animate([{ strokeDashoffset: n }, { strokeDashoffset: 0 }], { duration: 250 + n * 1.5, easing: "linear" }).finished; p.style.strokeDasharray = "";
   }
   const m = document.createElementNS(ns, "g");
   m.innerHTML = got ? `<path class="hit" d="M${endX - 4} ${Y - 14}l22 14l-22 14z"/>` : `<path class="ray" d="M${endX - 22} ${Y - 14}l18 28M${endX - 4} ${Y - 14}l-18 28"/>`;
@@ -235,82 +287,140 @@ async function shoot(svg, a, side, got) {
 }
 
 /* ---------- page ---------- */
-const results = {}; let current = 0, busy = false;
-const saved = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const results = {}; let current = 0, busy = false; // 0 is the opening, then the steps, then the ending
+const last = () => steps.length + 1;
+const DONE_ICON = '<svg class="done" viewBox="0 0 24 24" role="img" aria-label="Completed"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 2.7 2.7L16 9.5"/></svg>';
+const button = (text, cls, onclick) => el("button", { type: "button", className: "btn " + cls, textContent: text, onclick });
 
 function buildList() {
-  const list = $("#list"); let group;
-  ATTACKS.forEach((a, i) => {
+  const list = $("#list"); list.replaceChildren(); let layer;
+  const row = (i, num, text) => { const b = el("button", { type: "button", onclick: () => open(i) }, el("span", { className: "num", textContent: num }), el("span", { textContent: text }), el("span", { className: "tick" })); b.dataset.i = i; return b; };
+  list.append(el("li", {}, row(0, "", "Meet the app")));
+  steps.forEach((a, k) => {
     const li = el("li");
-    if (a.group !== group) li.append(el("h2", { textContent: group = a.group }));
-    const b = el("button", { type: "button", onclick: () => open(i) }, el("span", { textContent: a.name }), el("span", { className: "tick" }));
-    b.dataset.i = i; li.append(b); list.append(li);
+    if (a.layer !== layer) { layer = a.layer; const l = LAYERS.find(x => x.id === layer); li.append(el("h2", {}, el("b", { textContent: l.name }), " " + l.says)); }
+    li.append(row(k + 1, k + 1, a.name)); list.append(li);
   });
-  const b = el("button", { type: "button", className: "score", textContent: "Scorecard", onclick: () => open(ATTACKS.length) }); b.dataset.i = ATTACKS.length; list.append(el("li", {}, b));
+  list.append(el("li", { className: "end" }, row(last(), "", "The finished app")));
+  const swap = button(short_ ? `Show all ${STORY.length} steps` : `Short story, ${STORY.filter(s => s.core).length} steps`, "quiet", () => { if (busy) return; const id = steps[current - 1]?.id, end = current === last(); short_ = !short_; save("story", short_ ? "short" : "full"); choose(); buildList(); open(end ? last() : Math.max(0, steps.findIndex(s => s.id === id) + 1)); });
+  list.append(el("li", { className: "swap" }, swap));
 }
 function mark() {
-  document.querySelectorAll("#list button").forEach(b => {
-    b.toggleAttribute("aria-current", +b.dataset.i === current); if (+b.dataset.i === current) b.setAttribute("aria-current", "page");
-    const a = ATTACKS[b.dataset.i], r = a && results[a.id]; if (a) $(".tick", b).textContent = r?.broken && r?.fixed ? "done" : "";
+  document.querySelectorAll("#list button[data-i]").forEach(b => {
+    if (+b.dataset.i === current) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    const a = steps[b.dataset.i - 1], r = a && results[a.id]; $(".tick", b).innerHTML = r?.broken && r?.fixed ? DONE_ICON : "";
   });
 }
 function sideView(a, side) {
   const broken = side === "broken", s = el("section", { className: "side " + side });
-  const btn = el("button", { type: "button", className: "btn " + (broken ? "attack" : ""), textContent: "Attack" });
-  btn.setAttribute("aria-label", broken ? "Attack the broken version" : "Attack the fixed version"); btn.onclick = () => attack(side);
-  s.append(el("div", { className: "bar" }, el("h3", { textContent: broken ? "Broken version" : "Fixed version" }), btn));
-  s.append(el("figure", { innerHTML: drawing(a, side) }));
-  const v = el("div", { className: "verdict" }, el("p", { className: "idle", textContent: broken ? "Press Attack to send a real request." : "Send the same attack here." })); v.setAttribute("aria-live", "polite");
-  s.append(v, el("div", { className: "wire" }));
-  s.append(el("details", { className: "code", open: saved("code") === "1", ontoggle: e => { try { localStorage.setItem("code", e.target.open ? "1" : "0"); } catch { /* fine */ } } }, el("summary", { textContent: broken ? "The mistake" : "The fix in code" }), el("pre", { textContent: a[side].code })));
+  const btn = button("Attack", broken ? "attack" : "", () => attack(side)); btn.setAttribute("aria-label", broken ? "Attack without the protection" : "Attack with the protection");
+  const v = el("div", { className: "verdict" }, el("p", { className: "idle", textContent: broken ? "Press Attack to send a real request." : "Then send the same attack here." })); v.setAttribute("aria-live", "polite");
+  s.append(el("div", { className: "bar" }, el("h3", { textContent: broken ? "Before" : "After" }), btn), el("figure", { innerHTML: drawing(a, side) }), v, el("div", { className: "wire" }));
+  s.append(el("details", { className: "code", open: saved("code") === "1", ontoggle: e => save("code", e.target.open ? "1" : "0") }, el("summary", { textContent: broken ? "The mistake" : "The fix in code" }), el("pre", { textContent: a[side].code })));
   return s;
 }
 function open(i, focus = true) {
-  if (busy) return; current = (i + ATTACKS.length + 1) % (ATTACKS.length + 1);
-  const main = $("#main"), box = el("div", { className: "in" }), a = ATTACKS[current]; mark(); location.hash = a ? a.id : "scorecard";
-  if (!a) { scorecard(box); main.replaceChildren(box); if (focus) main.focus(); return; }
-  const nav = el("div", { className: "steps" }, el("button", { type: "button", className: "btn quiet", textContent: "Back", onclick: () => open(current - 1) }), el("button", { type: "button", className: "btn quiet", textContent: "Next", onclick: () => open(current + 1) }));
-  box.append(el("div", { className: "head" }, el("h2", { textContent: a.title }), el("p", { className: "story", textContent: a.story }), nav));
-  if (a.input) { const f = el("input", { value: a.input.value, id: "payload", maxLength: 90, spellcheck: false, autocomplete: "off" }); const l = el("label", { textContent: a.input.label, htmlFor: "payload" }); box.append(el("div", { className: "payload" }, l, f, el("button", { type: "button", className: "btn quiet", textContent: "Use the original", onclick: () => { f.value = a.input.value; } }))); }
-  box.append(el("div", { className: "pair" }, sideView(a, "broken"), sideView(a, "fixed")));
-  const fix = el("p", { className: "fix", hidden: true }); fix.append(el("b", { textContent: "What we changed: " }), a.fix); box.append(fix);
+  if (busy || i < 0 || i > last()) return; current = i;
+  const main = $("#main"), box = el("div", { className: "in" }), a = steps[i - 1]; mark();
+  history.replaceState(null, "", "#" + (a ? a.id : i ? "scorecard" : "app"));
+  if (!i) opening(box); else if (!a) ending(box); else step(box, a);
   main.replaceChildren(box); if (focus) main.focus(); scrollTo(0, 0);
 }
+function step(box, a) {
+  const next = steps[current], l = LAYERS.find(x => x.id === a.layer), first = steps[current - 2]?.layer !== a.layer;
+  box.append(el("div", { className: "head" }, el("h2", { textContent: a.title }), el("p", { className: "story", textContent: a.scene }),
+    el("div", { className: "steps" }, button("Back", "quiet", () => open(current - 1)), button("Next", "quiet", () => open(current + 1)))));
+  box.append(el("p", { className: "target" }, "Under attack: ", el("code", { textContent: a.api })));
+  if (a.input) { const f = el("input", { value: a.input.value, id: "payload", maxLength: 90, spellcheck: false, autocomplete: "off" }); box.append(el("div", { className: "payload" }, el("label", { textContent: a.input.label, htmlFor: "payload" }), f, button("Use the original", "quiet", () => { f.value = a.input.value; }))); }
+  box.append(el("div", { className: "pair" }, sideView(a, "broken"), sideView(a, "fixed")));
+  const fix = el("div", { className: "fix", hidden: true }, el("p", {}, el("b", { textContent: first ? `New layer, ${l.name}: ` : `${l.name} gets stronger: ` }), a.fix));
+  fix.append(el("div", { className: "onward" }, el("p", { textContent: next ? next.hook : "Every layer is in place." }), button(next ? "Next attack" : "See the finished app", "", () => open(current + 1))));
+  box.append(fix);
+}
+function tryIt(a) {
+  const [method, address] = a.api.split(" "), field = (label, node) => el("label", { className: "field" }, label, node);
+  const who = el("select", {}, ...[["alice", "Alice"], ["bob", "Bob"], ["none", "Nobody, no login"]].map(([value, textContent]) => el("option", { value, textContent }))); who.value = a.as || "alice";
+  const path = el("input", { value: a.path || address, spellcheck: false, autocomplete: "off" });
+  const body = a.body && el("textarea", { value: show(a.body), rows: 4, spellcheck: false });
+  const code = a.code && el("input", { value: "", inputMode: "numeric", maxLength: 6, autocomplete: "off" });
+  const newCode = async () => { code.value = (await http("GET", "/lab/support/phone")).data.code; };
+  const res = el("pre", { className: "idle", textContent: "Press Send to see the reply." }), says = el("p", { className: "says" }); res.setAttribute("aria-live", "polite");
+  const send = button("Send", "", async () => {
+    let json; says.textContent = "";
+    if (!path.value.startsWith("/api/")) { res.textContent = "The address has to start with /api/"; return; }
+    try { json = body ? JSON.parse(body.value) : undefined; } catch { res.textContent = "The body is not valid JSON. Check the quotes and commas."; return; }
+    send.disabled = true; res.className = "idle"; res.textContent = "Sending…";
+    try {
+      const token = who.value === "none" ? undefined : await tokenFor(who.value);
+      const r = await http(method, path.value, { token, body: json, headers: code && code.value ? { "X-Step-Up-Code": code.value } : {} });
+      res.className = ""; res.textContent = `HTTP ${r.status}\n\n${show(tidy(r.data))}`;
+      says.textContent = r.ok ? a.hint : r.status === 429 ? "Too many wrong passwords, so this account is locked for a while. Restarting the app unlocks it." : a.api.includes("webhooks") ? a.hint : code && r.status === 403 ? "Each phone code works once. Wait up to 30 seconds, then get a new one." : "";
+    } catch (e) { res.textContent = "The request could not run. " + e.message; }
+    send.disabled = false;
+  });
+  const left = el("section", {}, el("h3", { textContent: "Request" }), field("Sent by", who), field(`${method} address`, path));
+  if (body) left.append(field("Body", body));
+  if (code) { newCode().catch(() => {}); left.append(field("Code from Bob's phone", code), button("Get a new code", "quiet", () => newCode().catch(() => {}))); }
+  left.append(send);
+  return [el("div", { className: "talk" }, left, el("section", {}, el("h3", { textContent: "Response" }), res)), says];
+}
+function apiTable() {
+  const body = el("tbody");
+  APIS.forEach(a => {
+    const btn = el("button", { type: "button", className: "api" }, el("code", { textContent: a.api })); btn.setAttribute("aria-expanded", "false");
+    const row = el("tr", {}, el("td", {}, btn), el("td", { textContent: a.use }), el("td", { textContent: a.risk })); body.append(row);
+    btn.onclick = () => {
+      const wasOpen = btn.getAttribute("aria-expanded") === "true";
+      body.querySelectorAll(".live").forEach(n => n.remove()); body.querySelectorAll(".api").forEach(b => b.setAttribute("aria-expanded", "false"));
+      if (wasOpen) return;
+      btn.setAttribute("aria-expanded", "true"); row.after(el("tr", { className: "live" }, el("td", { colSpan: 3 }, ...tryIt(a))));
+    };
+  });
+  return el("div", { className: "scroll" }, el("table", { className: "apis" }, el("thead", {}, el("tr", {}, ...["API", "What it is for", "How it can be attacked"].map(t => el("th", { textContent: t, scope: "col" })))), body));
+}
+function opening(box) {
+  box.append(el("div", { className: "head" }, el("h2", { textContent: "This API works perfectly. That is the problem." }),
+    el("p", { className: "story", textContent: "Vault is a small app for private notes: passwords, API keys, recovery codes. Alice and Bob use it, and an admin looks after it. We built it quickly, every feature works, and nothing is protected yet." }),
+    el("div", { className: "steps" }, button("Start the story", "attack", () => open(1)))));
+  box.append(el("p", { className: "target", textContent: "Click an API to try it. Change the request, press Send, and see the reply. These requests go to the finished, protected version." }), apiTable());
+  box.append(el("div", { className: "fix" }, el("p", {}, el("b", { textContent: "The plan: " }), `we attack the app ${steps.length} times. After each attack we add the protection that stops it, until these ${layers.length} layers are in place: ${layers.map(l => l.name.toLowerCase()).join(", ")}.`)));
+}
 async function attack(side) {
-  const a = ATTACKS[current]; if (!a || busy) return; busy = true;
-  const s = $(".side." + side), v = $(".verdict", s), w = $(".wire", s); document.querySelectorAll(".bar .btn").forEach(b => { b.disabled = true; });
+  const a = steps[current - 1]; if (!a || busy) return; busy = true;
+  const s = $(".side." + side), v = $(".verdict", s), w = $(".wire", s), all = document.querySelectorAll(".bar .btn"); all.forEach(b => { b.disabled = true; });
   v.className = "verdict"; v.replaceChildren(el("p", { className: "idle", textContent: "Sending the attack…" })); w.replaceChildren(); $(".shot", s).replaceChildren();
   try {
-    const r = await a[side].run($("#payload")?.value); await shoot($("svg", s), a, side, r.got);
+    const r = await a[side].run($("#payload")?.value); await shoot($("svg", s), a, r.got);
     v.classList.toggle("bad", r.got); v.replaceChildren(el("b", { textContent: r.say }), el("p", { textContent: r.why }));
-    w.replaceChildren(el("h4", { textContent: a.id === "sqli" ? "What the database was asked" : "What the attacker sent" }), el("pre", { textContent: r.req }), el("h4", { textContent: a.id === "logs" ? "What the log shows" : a.id === "backup" ? "What the thief sees" : "What came back" }), el("pre", { textContent: r.res }));
-    (results[a.id] ||= {})[side] = r; if (side === "fixed") $(".fix").hidden = false;
+    w.replaceChildren(el("h4", { textContent: a.id === "sqli" ? "What the database was asked" : a.api === "The database itself" ? "What the attacker took or changed" : "What the attacker sent" }), el("pre", { textContent: r.req }), el("h4", { textContent: a.id === "logs" ? "What the log shows" : a.id === "backup" ? "What the thief sees" : "What came back" }), el("pre", { textContent: r.res }));
+    (results[a.id] ||= {})[side] = r; if (side === "fixed" && !r.got) $(".fix").hidden = false;
   } catch (e) { failed(v, e); }
-  document.querySelectorAll(".bar .btn").forEach(b => { b.disabled = false; }); busy = false; mark();
+  all.forEach(b => { b.disabled = false; }); busy = false; mark();
 }
 function failed(v, e) {
   const off = e instanceof TypeError && /fetch|network|load/i.test(e.message);
   v.replaceChildren(el("b", { textContent: "The attack could not run" }), el("p", { textContent: off ? "The app is not answering. Check that it is still running with the lab profile." : e.message }));
 }
-function scorecard(box) {
-  const run = el("button", { type: "button", className: "btn attack", textContent: "Run every attack", onclick: () => all(run) });
-  box.append(el("div", { className: "head" }, el("h2", { textContent: "Same attacks, two results" }), el("p", { className: "story", textContent: `All ${ATTACKS.length} attacks against the broken version and the fixed version.` }), el("div", { className: "steps" }, run)));
-  const body = el("tbody"); box.append(el("table", {}, el("thead", {}, el("tr", {}, ...["Attack", "Broken version", "Fixed version"].map(t => el("th", { textContent: t, scope: "col" })))), body));
-  ATTACKS.forEach(a => { const tr = el("tr", {}, el("td", { textContent: a.name }), el("td"), el("td")); tr.dataset.id = a.id; body.append(tr); fill(tr, a); });
+function ending(box) {
+  const run = button("Attack everything again", "attack", () => all(run));
+  box.append(el("div", { className: "head" }, el("h2", { textContent: "Same app, same attacks, new result" }), el("p", { className: "story", textContent: `The features did not change. We added ${layers.length} layers, one at a time. Now send all ${steps.length} attacks again.` }), el("div", { className: "steps" }, run)));
+  const body = el("tbody"); box.append(el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...["Attack", "Layer that stops it", "Before", "After"].map(t => el("th", { textContent: t, scope: "col" })))), body)));
+  steps.forEach(a => { const tr = el("tr", {}, el("td", { textContent: a.name }), el("td", { textContent: LAYERS.find(l => l.id === a.layer).name }), el("td"), el("td")); tr.dataset.id = a.id; body.append(tr); fill(tr, a); });
+  box.append(el("div", { className: "fix" }, el("p", {}, el("b", { textContent: "Still to do before real users: " }), "keep the keys in a key vault, use a real database, send logs to one safe place, and move login tokens to post-quantum signatures.")));
 }
-function fill(tr, a) { ["broken", "fixed"].forEach((side, k) => { const r = results[a.id]?.[side], td = tr.children[k + 1]; td.textContent = r ? r.say : "Not run yet"; td.className = r ? (r.got ? "bad" : "good") : "idle"; }); }
+function fill(tr, a) { ["broken", "fixed"].forEach((side, k) => { const r = results[a.id]?.[side], td = tr.children[k + 2]; td.textContent = r ? r.say : "Not run yet"; td.className = !r || r.failed ? "idle" : r.got ? "bad" : "good"; }); }
 async function all(btn) {
   if (busy) return; busy = true; btn.disabled = true;
-  for (const a of ATTACKS) { const tr = $(`tr[data-id=${a.id}]`); results[a.id] = {};
-    for (const side of ["broken", "fixed"]) { try { results[a.id][side] = await a[side].run(a.input?.value); } catch (e) { results[a.id][side] = { got: side === "fixed", say: "Could not run: " + e.message }; } fill(tr, a); await wait(still.matches ? 0 : 120); } }
+  for (const a of steps) { const tr = $(`tr[data-id=${a.id}]`); results[a.id] = {};
+    for (const side of ["broken", "fixed"]) { try { results[a.id][side] = await a[side].run(a.input?.value); } catch (e) { results[a.id][side] = { say: "Could not run: " + e.message, failed: true }; } fill(tr, a); await wait(still.matches ? 0 : 120); } }
   busy = false; btn.disabled = false; mark();
 }
-function theme(dark) { document.documentElement.dataset.theme = dark ? "dark" : "light"; $("#theme").textContent = dark ? "Paper mode" : "Blueprint mode"; try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch { /* fine */ } }
+function theme(dark) { document.documentElement.dataset.theme = dark ? "dark" : "light"; $("#theme").textContent = dark ? "Paper mode" : "Blueprint mode"; save("theme", dark ? "dark" : "light"); }
 $("#theme").onclick = () => theme(document.documentElement.dataset.theme !== "dark");
 addEventListener("keydown", e => {
-  if (e.target.matches("input") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.matches("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "ArrowRight") open(current + 1); else if (e.key === "ArrowLeft") open(current - 1);
   else if (e.key === "1") attack("broken"); else if (e.key === "2") attack("fixed");
 });
-theme(saved("theme") === "dark"); buildList();
-open(Math.max(0, location.hash === "#scorecard" ? ATTACKS.length : ATTACKS.findIndex(a => "#" + a.id === location.hash)), false);
+theme(saved("theme") === "dark"); choose(); buildList();
+open(location.hash === "#scorecard" ? last() : steps.findIndex(a => "#" + a.id === location.hash) + 1, false);
