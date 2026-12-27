@@ -10,7 +10,9 @@ updates:
       - "security"
 
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/nginx"
     schedule:
       interval: "weekly"
     labels:

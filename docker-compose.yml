@@ -1,9 +1,9 @@
 # HARDENED DOCKER COMPOSE (Commit 2)
 # Why:
-# - App has NO host port mapping -> impossible to bypass Nginx from outside
+# - App has NO host port mapping -> other machines can only come in through Nginx
 # - Separate 'backend' (internal: true) network isolates app from outbound internet
-# - Read-only root filesystem + tmpfs /tmp prevents attacker persistence on disk
-# - cap_drop: ALL + no-new-privileges blocks privilege escalation inside container
+# - Read-only root filesystem + tmpfs /tmp makes it hard to leave files behind
+# - cap_drop: ALL + no-new-privileges limits what an attacker can do inside the container
 
 services:
   app:
@@ -21,15 +21,20 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 512M
+          pids: 256
 
   nginx:
-    # 1.28+ ships OpenSSL 3.5, required for X25519MLKEM768 (1.27 has 3.3 and refuses to start)
-    image: nginx:1.28-alpine
+    build: ./nginx
     ports:
       - "80:80"
       - "443:443"
@@ -53,7 +58,8 @@ services:
       - SETGID
       - SETUID
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 
 networks:
   edge:

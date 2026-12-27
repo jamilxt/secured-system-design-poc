@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   test-and-sbom:
@@ -64,3 +63,34 @@ jobs:
           severity: "HIGH,CRITICAL"
           ignore-unfixed: true
           exit-code: "1"
+
+      - name: Build Nginx image
+        run: docker build -t vault-nginx:ci ./nginx
+
+      - name: Trivy Nginx image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "vault-nginx:ci"
+          severity: "HIGH,CRITICAL"
+          ignore-unfixed: true
+          exit-code: "1"
+
+  full-stack:
+    name: Nginx + App Start Together
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the stack as the README says
+        run: |
+          ./scripts/generate-dev-certs.sh
+          docker compose up --build --detach --wait --wait-timeout 180
+
+      - name: Check it from the outside
+        env:
+          OPENSSL: docker run --rm -i --network host alpine/openssl
+        run: ./scripts/check-stack.sh
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs

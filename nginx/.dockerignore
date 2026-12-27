@@ -1,0 +1,3 @@
+# The image needs nothing from this folder, so the TLS key never enters the build
+*
+!Dockerfile
