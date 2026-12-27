@@ -2,6 +2,6 @@
 # 1.28 stopped getting security fixes in April 2026.
 # The master process starts as root to open ports 80 and 443; the workers that talk to clients run as "nginx".
 # docker-compose.yml takes away every capability except the four that this needs.
-FROM nginx:1.30-alpine
+FROM nginx:1.31-alpine
 # Take the latest Alpine security fixes, because the base image can lag behind them
 RUN apk upgrade --no-cache
