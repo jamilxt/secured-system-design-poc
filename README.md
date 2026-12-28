@@ -29,7 +29,8 @@ the attack, and attack it again. There are 15 attacks and 6 layers. Press `Ctrl+
 | Episode | Attack | Try it in the lab | Layer |
 | :--- | :--- | :--- | :--- |
 | [0](https://www.youtube.com/shorts/pitKGTNZ3WA) | [Meet the app and its 7 APIs](https://www.youtube.com/shorts/pitKGTNZ3WA) | the opening screen | |
-| 1 | No login: a stranger reads every note | No login | Login |
+| [1](https://www.youtube.com/shorts/P9gnUKfVJp8) | [No login: a stranger reads every note](https://www.youtube.com/shorts/P9gnUKfVJp8) | No login | Login |
+| [2](https://www.youtube.com/shorts/rh6kGdF5Vjo) | [Password guessing: a robot gets in on try 7](https://www.youtube.com/shorts/rh6kGdF5Vjo) | Password guessing | Login |
 
 More episodes follow, one attack at a time. By [jamilxt](https://github.com/jamilxt): Learn, Build & Share.
 
