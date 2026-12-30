@@ -31,6 +31,7 @@ the attack, and attack it again. There are 15 attacks and 6 layers. Press `Ctrl+
 | [0](https://www.youtube.com/shorts/pitKGTNZ3WA) | [Meet the app and its 7 APIs](https://www.youtube.com/shorts/pitKGTNZ3WA) | the opening screen | |
 | [1](https://www.youtube.com/shorts/P9gnUKfVJp8) | [No login: a stranger reads every note](https://www.youtube.com/shorts/P9gnUKfVJp8) | No login | Login |
 | [2](https://www.youtube.com/shorts/rh6kGdF5Vjo) | [Password guessing: a robot gets in on try 7](https://www.youtube.com/shorts/rh6kGdF5Vjo) | Password guessing | Login |
+| [3](https://www.youtube.com/shorts/Oed3_2B1loc) | [Stolen token: logged out, but the account stays open](https://www.youtube.com/shorts/Oed3_2B1loc) | Stolen login | Login |
 
 More episodes follow, one attack at a time. By [jamilxt](https://github.com/jamilxt): Learn, Build & Share.
 
